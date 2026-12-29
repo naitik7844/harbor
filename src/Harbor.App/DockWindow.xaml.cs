@@ -22,10 +22,10 @@ public partial class DockWindow : Window, IDisposable
     // window underneath.
     private const double ShadowSide = 16;
     private const double ShadowBottom = 16;
-    private const double TopPad = 8;
-    private const double DotZone = 12;
-    private const double BottomPad = 6;
-    private const double TopSpare = 4;
+    private const double TopPad = 5;
+    private const double DotZone = 8;
+    private const double BottomPad = 3;
+    private const double TopSpare = 3;
     private const double TooltipRoom = 36;
     private const string TrashKey = "__trash__";
     private const double TooltipArrowWidth = 9;

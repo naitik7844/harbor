@@ -6,7 +6,7 @@ A personal, open-source macOS-style shell for Windows 11 - a translucent menu ba
 
 ## Status
 
-**Version 0.5.1** - the hidden-taskbar release: the native Windows taskbar is hidden completely while Harbor runs (no bottom-edge reveal, with logo-menu recovery and automatic restore), the logo menu carries the Harbor commands that no longer have a visible tray icon, and the Dock gains a macOS-style Trash behind a divider, live tooltip bubbles, a launch bounce and a glass sheen. Restoring the taskbar now moves the Harbor bar directly beneath it so the taskbar is fully visible again.
+**Version 0.5.2** - the hidden-taskbar release: the native Windows taskbar is hidden completely while Harbor runs (no bottom-edge reveal, with logo-menu recovery and automatic restore), the logo menu carries the Harbor commands that no longer have a visible tray icon, and the Dock gains a macOS-style Trash behind a divider, live tooltip bubbles, a launch bounce and a glass sheen. Restoring the taskbar moves the Harbor bar directly beneath it so the taskbar is fully visible again, and the Dock now uses a compact, lower layout that leaves the bottom of windows clear while typing.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -230,12 +230,13 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
     "showWindowTrafficLights": true
   },
   "dock": {
-    "iconSize": 52,
+    "styleVersion": 2,
+    "iconSize": 44,
     "maxScale": 1.6,
-    "spacing": 10,
-    "padding": 10,
-    "cornerRadius": 22,
-    "bottomMargin": 8,
+    "spacing": 8,
+    "padding": 8,
+    "cornerRadius": 18,
+    "bottomMargin": 4,
     "influenceRadiusMultiplier": 2.2,
     "hideOnFullscreen": true
   },
@@ -257,7 +258,7 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
 - `launcher.iconSize` (48-128 DIP) and `launcher.columns` (3-12) size the Launchpad grid.
 - `launcher.blurBackdrop` - when `true` the dark scrim is a little more translucent so the desktop shows through; when `false` it is nearly opaque. It is a scrim, not a real blur (see Known limitations).
 - `desktop.autoTidyIcons` - tidy the desktop icons on startup and after display/work-area changes (default `true`). Files without a `desktop` section inherit `true`. **Restore Icon Layout** sets it to `false`.
-- Dock geometry and `pinnedApps` work as in Phase 1.
+- `dock` geometry - the default layout is compact so the Dock sits low and leaves the bottom of the screen clear: 44 DIP icons, 8 DIP spacing/padding, 18 DIP corners and a 4 DIP bottom margin, with tight vertical padding around the icons. Settings files written before `dock.styleVersion` existed keep custom values, while a file still carrying the old preset (52 icons / 10 spacing / 10 padding / 22 radius / 8 margin) is migrated once to the compact defaults. `pinnedApps` work as in Phase 1.
 
 Values are clamped to sane ranges when the file is loaded. Pins created by the dock (for example via **Pin to Dock**) are saved here; edit the file and restart Harbor to change geometry or Launchpad options. Changes made through the menus are written immediately. The menu bar always follows the Windows light/dark theme and does not need an entry here.
 

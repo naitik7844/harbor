@@ -105,9 +105,34 @@ public class SettingsTests
     [Fact]
     public void Invalid_or_empty_json_falls_back_to_defaults()
     {
-        Assert.Equal(52, SettingsJson.Deserialize("").Dock.IconSize);
-        Assert.Equal(52, SettingsJson.Deserialize("not json at all").Dock.IconSize);
-        Assert.Equal(52, SettingsJson.Deserialize("null").Dock.IconSize);
+        Assert.Equal(44, SettingsJson.Deserialize("").Dock.IconSize);
+        Assert.Equal(44, SettingsJson.Deserialize("not json at all").Dock.IconSize);
+        Assert.Equal(44, SettingsJson.Deserialize("null").Dock.IconSize);
+    }
+
+    [Fact]
+    public void Old_default_dock_preset_migrates_to_the_compact_layout()
+    {
+        const string oldDefaults = """
+            {"dock":{"iconSize":52,"maxScale":1.6,"spacing":10,"padding":10,"cornerRadius":22,"bottomMargin":8,"influenceRadiusMultiplier":2.2,"hideOnFullscreen":true}}
+            """;
+
+        var migrated = SettingsJson.Deserialize(oldDefaults);
+        Assert.Equal(44, migrated.Dock.IconSize);
+        Assert.Equal(8, migrated.Dock.Spacing);
+        Assert.Equal(8, migrated.Dock.Padding);
+        Assert.Equal(18, migrated.Dock.CornerRadius);
+        Assert.Equal(4, migrated.Dock.BottomMargin);
+        Assert.Equal(2, migrated.Dock.StyleVersion);
+
+        const string custom = """
+            {"dock":{"iconSize":52,"maxScale":1.6,"spacing":12,"padding":10,"cornerRadius":22,"bottomMargin":8,"influenceRadiusMultiplier":2.2,"hideOnFullscreen":true}}
+            """;
+
+        var kept = SettingsJson.Deserialize(custom);
+        Assert.Equal(52, kept.Dock.IconSize);
+        Assert.Equal(12, kept.Dock.Spacing);
+        Assert.Equal(2, kept.Dock.StyleVersion);
     }
 
     [Fact]

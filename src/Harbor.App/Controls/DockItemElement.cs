@@ -54,7 +54,8 @@ internal sealed class DockItemElement : FrameworkElement
         // Transparent fill so the whole scaled square (and the dot strip) is hit-testable.
         drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
 
-        var size = Math.Min(ActualWidth, Math.Max(0, ActualHeight - 12));
+        var dotZone = Math.Max(0, ActualHeight - ActualWidth);
+        var size = Math.Min(ActualWidth, Math.Max(0, ActualHeight - dotZone));
         if (Icon is not null && size > 0)
         {
             drawingContext.DrawImage(Icon, new Rect(0, 0, size, size));
@@ -62,8 +63,8 @@ internal sealed class DockItemElement : FrameworkElement
 
         if (IsRunning)
         {
-            var radius = 2.3;
-            var center = new Point(ActualWidth / 2.0, ActualHeight - 5.5);
+            var radius = 2.2;
+            var center = new Point(ActualWidth / 2.0, ActualHeight - (dotZone / 2.0));
             drawingContext.DrawEllipse(IsActive ? _dotActive : _dotRunning, null, center, radius, radius);
         }
     }

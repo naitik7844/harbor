@@ -81,17 +81,40 @@ public sealed class GeneralSettings
 
 public sealed class DockSettings
 {
-    public double IconSize { get; set; } = 52;
+    /// <summary>
+    /// Style preset version; 2 is the compact, lower Dock that sits closer to the screen edge.
+    /// Missing from older files, so it starts at 0 and Normalize stamps the current version.
+    /// </summary>
+    public int StyleVersion { get; set; }
+
+    public double IconSize { get; set; } = 44;
     public double MaxScale { get; set; } = 1.6;
-    public double Spacing { get; set; } = 10;
-    public double Padding { get; set; } = 10;
-    public double CornerRadius { get; set; } = 22;
-    public double BottomMargin { get; set; } = 8;
+    public double Spacing { get; set; } = 8;
+    public double Padding { get; set; } = 8;
+    public double CornerRadius { get; set; } = 18;
+    public double BottomMargin { get; set; } = 4;
     public double InfluenceRadiusMultiplier { get; set; } = 2.2;
     public bool HideOnFullscreen { get; set; } = true;
 
     public void Normalize()
     {
+        if (StyleVersion < 2)
+        {
+            // Files written by 0.5.0 and earlier carry the old (taller) defaults explicitly;
+            // migrate only when every value is still the old preset, so custom sizes are kept.
+            if (IconSize == 52 && MaxScale == 1.6 && Spacing == 10 && Padding == 10
+                && CornerRadius == 22 && BottomMargin == 8 && InfluenceRadiusMultiplier == 2.2)
+            {
+                IconSize = 44;
+                Spacing = 8;
+                Padding = 8;
+                CornerRadius = 18;
+                BottomMargin = 4;
+            }
+
+            StyleVersion = 2;
+        }
+
         IconSize = Math.Clamp(IconSize, 24, 96);
         MaxScale = Math.Clamp(MaxScale, 1.0, 2.5);
         Spacing = Math.Clamp(Spacing, 0, 32);
