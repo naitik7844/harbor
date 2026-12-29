@@ -202,6 +202,33 @@ public partial class DockWindow : Window, IDisposable
         }
     }
 
+    /// <summary>
+    /// Screen rectangle (physical pixels) the Dock and its breathing margin occupy, which desktop
+    /// icons must stay out of. The whole window is used so the room reserved for hovering
+    /// magnification is included too.
+    /// </summary>
+    public GridRect? GetReservedRectPixels()
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero
+            || !NativeMethods.GetWindowRect(hwnd, out var rect)
+            || rect.Right <= rect.Left
+            || rect.Bottom <= rect.Top)
+        {
+            return null;
+        }
+
+        var dpi = NativeMethods.GetDpiForWindow(hwnd);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        var margin = (int)Math.Ceiling(20 * scale);
+        return new GridRect(rect.Left - margin, rect.Top - margin, rect.Right + margin, rect.Bottom + margin);
+    }
+
     /// <summary>Show the dock on demand (for example from the tray menu) even if it was hidden.</summary>
     public void Reveal()
     {

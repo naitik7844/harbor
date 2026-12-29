@@ -382,6 +382,23 @@ internal static class NativeMethods
         return new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
     }
 
+    /// <summary>
+    /// Work area of the primary monitor in physical pixels. This already excludes Harbor's top
+    /// AppBar band (and the native taskbar when it is visible), so it is the same coordinate space
+    /// the desktop shell view uses for icon positions.
+    /// </summary>
+    public static RECT GetPrimaryMonitorWorkArea()
+    {
+        var monitor = MonitorFromPoint(new POINT { X = 0, Y = 0 }, MONITOR_DEFAULTTOPRIMARY);
+        var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (monitor != 0 && GetMonitorInfo(monitor, ref info))
+        {
+            return info.rcWork;
+        }
+
+        return new RECT { Left = 0, Top = 0, Right = 1920, Bottom = 1080 };
+    }
+
     public static bool TryGetExtendedFrameBounds(nint hwnd, out RECT rect)
     {
         rect = default;

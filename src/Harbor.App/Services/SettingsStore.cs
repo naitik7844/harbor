@@ -16,8 +16,9 @@ public sealed class SettingsStore
         Settings = Load();
 
         // Settings files written before a section existed (Phase 2 added "general", Phase 4 added
-        // "menuBar") are saved once so the new defaults are written out and easy to discover and edit.
-        if (Existed && (_missingGeneralSection || _missingTaskbarSection || _missingMenuBarSection))
+        // "menuBar", Phase 6 added "desktop") are saved once so the new defaults are written out
+        // and easy to discover and edit.
+        if (Existed && (_missingGeneralSection || _missingTaskbarSection || _missingMenuBarSection || _missingDesktopSection))
         {
             try
             {
@@ -33,6 +34,7 @@ public sealed class SettingsStore
     private bool _missingGeneralSection;
     private bool _missingTaskbarSection;
     private bool _missingMenuBarSection;
+    private bool _missingDesktopSection;
 
     public string DirectoryPath { get; }
     public string FilePath { get; }
@@ -61,6 +63,7 @@ public sealed class SettingsStore
                 _missingGeneralSection = json.IndexOf("\"general\"", StringComparison.OrdinalIgnoreCase) < 0;
                 _missingTaskbarSection = json.IndexOf("\"taskbar\"", StringComparison.OrdinalIgnoreCase) < 0;
                 _missingMenuBarSection = json.IndexOf("\"menuBar\"", StringComparison.OrdinalIgnoreCase) < 0;
+                _missingDesktopSection = json.IndexOf("\"desktop\"", StringComparison.OrdinalIgnoreCase) < 0;
                 return SettingsJson.Deserialize(json);
             }
         }

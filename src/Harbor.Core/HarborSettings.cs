@@ -10,6 +10,7 @@ public sealed class HarborSettings
     public MenuBarSettings MenuBar { get; set; } = new();
     public DockSettings Dock { get; set; } = new();
     public LauncherSettings Launcher { get; set; } = new();
+    public DesktopSettings Desktop { get; set; } = new();
     public List<PinnedApp> PinnedApps { get; set; } = [];
 
     public void Normalize()
@@ -19,12 +20,28 @@ public sealed class HarborSettings
         MenuBar ??= new MenuBarSettings();
         Dock ??= new DockSettings();
         Launcher ??= new LauncherSettings();
+        Desktop ??= new DesktopSettings();
         PinnedApps ??= [];
         General.Normalize();
         Taskbar.Normalize();
         MenuBar.Normalize();
         Dock.Normalize();
         Launcher.Normalize();
+        Desktop.Normalize();
+    }
+}
+
+public sealed class DesktopSettings
+{
+    /// <summary>
+    /// Arrange the desktop icons on a clean column-major grid when Harbor starts (and after a
+    /// display change), leaving the cells under the Dock empty. Only icon positions change; no
+    /// file is touched, and the original positions are backed up once for "Restore Icon Layout".
+    /// </summary>
+    public bool AutoTidyIcons { get; set; } = true;
+
+    public void Normalize()
+    {
     }
 }
 

@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using Harbor.App.Services;
 using Harbor.Core;
 
@@ -26,6 +27,9 @@ public partial class App : Application
     private LaunchpadWindow? _launchpad;
     private MenuBar.TrafficLightsWindow? _trafficLights;
     private TrayIconService? _tray;
+    private DesktopIconService? _desktopIcons;
+    private DispatcherTimer? _desktopTidyTimer;
+    private int _desktopIconBusy;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -101,6 +105,21 @@ public partial class App : Application
 
             _tray = new TrayIconService(BuildTrayMenu, OpenLaunchpad, "Harbor");
             StartActivationListener();
+
+            // Tidy the desktop icons shortly after startup, once the bar's AppBar band and the Dock
+            // have their final size, so the layout is planned against the real work area and Dock.
+            _desktopIcons = new DesktopIconService();
+            _desktopTidyTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(1500),
+            };
+            _desktopTidyTimer.Tick += OnDesktopTidyTimer;
+            if (_settingsStore.Settings.Desktop.AutoTidyIcons)
+            {
+                _desktopTidyTimer.Start();
+            }
+
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             Log.Info("Harbor started.");
         }
         catch (Exception ex)
@@ -192,6 +211,23 @@ public partial class App : Application
         };
         autoHideTaskbar.Click += (_, _) => SetAutoHideNativeTaskbar(autoHideTaskbar.IsChecked);
         menu.Items.Add(autoHideTaskbar);
+
+        var autoTidyIcons = new MenuItem
+        {
+            Header = "Tidy Desktop Icons",
+            IsCheckable = true,
+            IsChecked = _settingsStore?.Settings.Desktop.AutoTidyIcons ?? true,
+        };
+        autoTidyIcons.Click += (_, _) => SetAutoTidyDesktopIcons(autoTidyIcons.IsChecked, tidyNow: true);
+        menu.Items.Add(autoTidyIcons);
+
+        var restoreIcons = new MenuItem
+        {
+            Header = "Restore Icon Layout",
+            IsEnabled = _desktopIcons?.HasBackup ?? false,
+        };
+        restoreIcons.Click += (_, _) => RunDesktopIcons(tidy: false);
+        menu.Items.Add(restoreIcons);
 
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "Exit Harbor", ExitHarbor);
@@ -295,6 +331,146 @@ public partial class App : Application
         {
             _taskbar?.Restore();
         }
+
+        // Moving the taskbar changes the work area: re-tidy the icons below the bar if enabled.
+        if (_settingsStore.Settings.Desktop.AutoTidyIcons)
+        {
+            ScheduleDesktopTidy(TimeSpan.FromMilliseconds(1100));
+        }
+    }
+
+    private void OnDesktopTidyTimer(object? sender, EventArgs e)
+    {
+        _desktopTidyTimer?.Stop();
+        if (_settingsStore?.Settings.Desktop.AutoTidyIcons == true)
+        {
+            RunDesktopIcons(tidy: true);
+        }
+    }
+
+    private void ScheduleDesktopTidy(TimeSpan delay)
+    {
+        if (_desktopTidyTimer is null)
+        {
+            return;
+        }
+
+        _desktopTidyTimer.Stop();
+        _desktopTidyTimer.Interval = delay;
+        _desktopTidyTimer.Start();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (_exiting)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_settingsStore?.Settings.Desktop.AutoTidyIcons == true)
+            {
+                // Give the shell a moment to settle the new resolution/scale before planning.
+                ScheduleDesktopTidy(TimeSpan.FromMilliseconds(900));
+            }
+        });
+    }
+
+    private void SetAutoTidyDesktopIcons(bool enabled, bool tidyNow)
+    {
+        if (_settingsStore is null)
+        {
+            return;
+        }
+
+        if (_settingsStore.Settings.Desktop.AutoTidyIcons != enabled)
+        {
+            _settingsStore.Settings.Desktop.AutoTidyIcons = enabled;
+            try
+            {
+                _settingsStore.Save();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Could not save settings", ex);
+            }
+        }
+
+        if (!enabled)
+        {
+            _desktopTidyTimer?.Stop();
+            return;
+        }
+
+        if (tidyNow)
+        {
+            ScheduleDesktopTidy(TimeSpan.FromMilliseconds(350));
+        }
+        else
+        {
+            _desktopTidyTimer?.Start();
+        }
+    }
+
+    /// <summary>
+    /// Runs one desktop icon operation on its own STA thread so the shell COM calls never block
+    /// the UI thread (the first ShellWindows connection can take a few hundred milliseconds).
+    /// </summary>
+    private void RunDesktopIcons(bool tidy)
+    {
+        var service = _desktopIcons;
+        if (service is null || Interlocked.CompareExchange(ref _desktopIconBusy, 1, 0) != 0)
+        {
+            return;
+        }
+
+        var reserved = _dock?.GetReservedRectPixels();
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                if (tidy)
+                {
+                    var result = service.Tidy(reserved);
+                    if (result.Success)
+                    {
+                        Log.Info($"Desktop icons arranged on a clean grid ({result.Placed}/{result.Total} placed{(result.BackupCreated ? ", original layout backed up" : "")}).");
+                    }
+                    else
+                    {
+                        Log.Warn("Desktop icons were not tidied: " + (result.Error ?? "unknown error"));
+                    }
+                }
+                else
+                {
+                    var result = service.Restore();
+                    if (result.Success)
+                    {
+                        Log.Info($"Desktop icon layout restored ({result.Restored}/{result.Total} icons).");
+                        Dispatcher.BeginInvoke(() => SetAutoTidyDesktopIcons(false, tidyNow: false));
+                    }
+                    else
+                    {
+                        Log.Warn("Desktop icon layout was not restored: " + (result.Error ?? "unknown error"));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Desktop icon operation failed", ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _desktopIconBusy, 0);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = tidy ? "Harbor desktop tidy" : "Harbor desktop restore",
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
     }
 
     private void StartActivationListener()
@@ -369,6 +545,8 @@ public partial class App : Application
         {
         }
 
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        _desktopTidyTimer?.Stop();
         _listener?.Join(500);
         _tray?.Dispose();
         _trafficLights?.Dispose();
