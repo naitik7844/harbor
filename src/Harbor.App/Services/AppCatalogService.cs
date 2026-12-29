@@ -174,6 +174,36 @@ public sealed class AppCatalogService
             || AppIdentity.NormalizePath(e.IconPath).Equals(normalized, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>
+    /// Finds the catalogue entry for a running executable. Packaged apps such as Store Notepad run
+    /// from WindowsApps under the same image name as the System32 alias that Start-menu shortcuts
+    /// point at, so executables under WindowsApps may match an entry by image name.
+    /// </summary>
+    public AppEntry? FindForExecutable(string? executablePath)
+    {
+        var entry = FindByTarget(executablePath);
+        if (entry is not null)
+        {
+            return entry;
+        }
+
+        var normalized = AppIdentity.NormalizePath(executablePath);
+        if (normalized.Length == 0 || normalized.IndexOf("\\windowsapps\\", StringComparison.OrdinalIgnoreCase) < 0)
+        {
+            return null;
+        }
+
+        var imageName = normalized[(normalized.LastIndexOf('\\') + 1)..];
+        if (!imageName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var suffix = "\\" + imageName;
+        return _entries.FirstOrDefault(e =>
+            AppIdentity.NormalizePath(e.TargetPath).EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+    }
+
     public IReadOnlyList<PinnedApp> DefaultPins()
     {
         var pins = new List<PinnedApp>();

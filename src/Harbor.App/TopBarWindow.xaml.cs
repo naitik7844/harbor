@@ -11,9 +11,9 @@ using Harbor.Core;
 namespace Harbor.App;
 
 /// <summary>
-/// Slim system bar at the top of the primary monitor's work area: launcher button, active app
-/// icon/title with window controls, and a live clock. It never activates, so clicking its buttons
-/// does not take focus away from the app being controlled.
+/// Slim system bar at the top of the primary monitor's work area: launcher button, window
+/// controls (close leftmost) followed by the active app's icon and name, and a live clock. It
+/// never activates, so clicking its buttons does not take focus away from the app being controlled.
 /// </summary>
 public partial class TopBarWindow : Window, IDisposable
 {
@@ -173,28 +173,47 @@ public partial class TopBarWindow : Window, IDisposable
             return;
         }
 
-        AppTitle.Text = _state.Title;
-        AppIcon.Source = ResolveAppIcon(_state.ActiveHandle);
+        var group = _tracker.Groups.FirstOrDefault(g => g.ActiveWindow?.Handle == _state.ActiveHandle);
+        var entry = FindCatalogEntry(group);
+
+        // The bar shows the app's name only ("Notepad", "Google Chrome"), not the window or
+        // tab title ("my.ini - Notepad"). Preferred order: the same catalogue name the dock
+        // and Launchpad use, then the executable's friendly name, then the window title.
+        AppTitle.Text = ResolveAppName(entry);
+        AppIcon.Source = ResolveAppIcon(entry, group);
         AppCluster.Visibility = Visibility.Visible;
     }
 
-    private ImageSource ResolveAppIcon(nint handle)
+    private AppEntry? FindCatalogEntry(AppWindowGroup? group)
     {
-        var group = _tracker.Groups.FirstOrDefault(g => g.ActiveWindow?.Handle == handle);
-        var window = group?.ActiveWindow;
-        var exe = window?.ExecutablePath ?? "";
-
-        AppEntry? entry = exe.Length > 0 ? _catalog.FindByTarget(exe) : null;
+        var exe = group?.ActiveWindow?.ExecutablePath ?? "";
+        var entry = exe.Length > 0 ? _catalog.FindForExecutable(exe) : null;
         if (entry is null && group is not null && WindowFilter.IsFrameKey(group.Key))
         {
             entry = _catalog.FindByName(group.DisplayName);
         }
 
+        return entry;
+    }
+
+    private string ResolveAppName(AppEntry? entry)
+    {
+        if (entry is not null && !string.IsNullOrWhiteSpace(entry.Name))
+        {
+            return entry.Name;
+        }
+
+        return string.IsNullOrWhiteSpace(_state.AppName) ? _state.Title : _state.AppName;
+    }
+
+    private ImageSource ResolveAppIcon(AppEntry? entry, AppWindowGroup? group)
+    {
         if (entry is not null)
         {
             return _icons.Resolve(entry.IconPath, entry.IconIndex, entry.TargetPath, entry.Name);
         }
 
+        var exe = group?.ActiveWindow?.ExecutablePath ?? "";
         return _icons.Resolve(exe, 0, exe, _state.AppName);
     }
 

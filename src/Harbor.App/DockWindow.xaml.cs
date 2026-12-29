@@ -610,7 +610,7 @@ public partial class DockWindow : Window, IDisposable
     private AppEntry? FindCatalogEntry(AppWindowGroup group)
     {
         var exe = group.Windows.Count > 0 ? group.Windows[0].ExecutablePath : "";
-        var entry = _catalog.FindByTarget(exe);
+        var entry = _catalog.FindForExecutable(exe);
         if (entry is null && WindowFilter.IsFrameKey(group.Key))
         {
             entry = _catalog.FindByName(group.DisplayName);
