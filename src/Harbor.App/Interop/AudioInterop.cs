@@ -38,10 +38,32 @@ internal interface IMMDeviceEnumerator
     int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, out IMMDevice? device);
 
     [PreserveSig]
-    int RegisterEndpointNotificationCallback(nint client);
+    int RegisterEndpointNotificationCallback([MarshalAs(UnmanagedType.Interface)] IMMNotificationClient client);
 
     [PreserveSig]
-    int UnregisterEndpointNotificationCallback(nint client);
+    int UnregisterEndpointNotificationCallback([MarshalAs(UnmanagedType.Interface)] IMMNotificationClient client);
+}
+
+/// <summary>Callback for default-device and device-state changes (same source as the volume panel).</summary>
+[ComImport]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+[Guid("7991EEC9-7E89-4D85-8390-6C703CEC60C0")]
+internal interface IMMNotificationClient
+{
+    [PreserveSig]
+    int OnDeviceStateChanged(nint deviceId, int newState);
+
+    [PreserveSig]
+    int OnDeviceAdded(nint deviceId);
+
+    [PreserveSig]
+    int OnDeviceRemoved(nint deviceId);
+
+    [PreserveSig]
+    int OnDefaultDeviceChanged(EDataFlow flow, ERole role, nint defaultDeviceId);
+
+    [PreserveSig]
+    int OnPropertyValueChanged(nint deviceId, nint key);
 }
 
 [ComImport]
@@ -62,6 +84,16 @@ internal interface IMMDevice
     int GetState(out int state);
 }
 
+/// <summary>Raised by the endpoint when its volume or mute state changes (including media keys).</summary>
+[ComImport]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+[Guid("657804FA-D6AD-4496-8520-60A29854E727")]
+internal interface IAudioEndpointVolumeCallback
+{
+    [PreserveSig]
+    int OnNotify(nint notifyData);
+}
+
 /// <summary>Vtable order matters: it must match the Windows SDK's IAudioEndpointVolume.</summary>
 [ComImport]
 [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -69,10 +101,10 @@ internal interface IMMDevice
 internal interface IAudioEndpointVolume
 {
     [PreserveSig]
-    int RegisterControlChangeNotify(nint notify);
+    int RegisterControlChangeNotify([MarshalAs(UnmanagedType.Interface)] IAudioEndpointVolumeCallback notify);
 
     [PreserveSig]
-    int UnregisterControlChangeNotify(nint notify);
+    int UnregisterControlChangeNotify([MarshalAs(UnmanagedType.Interface)] IAudioEndpointVolumeCallback notify);
 
     [PreserveSig]
     int GetChannelCount(out uint count);

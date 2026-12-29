@@ -26,7 +26,21 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
 {
     public const double BarHeight = 30;
     private const uint WmAppBarCallback = 0x8000 + 0x51;
-    private const int NetworkPollTicks = 5;
+    private const uint WM_POWERBROADCAST = 0x0218;
+    private const uint WM_TIMECHANGE = 0x001E;
+    private const int PbtApmPowerStatusChange = 0x000A;
+    private const int PbtApmBatteryLow = 0x0009;
+    private const int PbtApmResumeCritical = 0x0006;
+    private const int PbtApmResumeSuspend = 0x0007;
+    private const int PbtApmResumeAutomatic = 0x0012;
+
+    // Slow fallbacks behind the event-driven updates: Core Audio callbacks, network events and
+    // power broadcasts keep the bar current, these ticks only reconcile what was missed.
+    // GetSystemPowerStatus is a cheap kernel read, so the battery (which can climb a percent
+    // every few seconds while fast charging) reconciles every 30 s; network every 30 s.
+    private const int FallbackIntervalSeconds = 10;
+    private const int NetworkFallbackTicks = 3; // 30 s
+    private const int PowerFallbackTicks = 3;   // 30 s
     private const int WifiPanelPollTicks = 3;
     private const int BluetoothPanelPollTicks = 5;
     private const int BrightnessPanelPollTicks = 6;
@@ -42,6 +56,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private readonly DispatcherTimer _bandWatchdog;
     private readonly SystemStatusService _systemStatus = new();
     private readonly DispatcherTimer _statusTimer;
+    private readonly DispatcherTimer _fallbackTimer;
     private readonly BarMenuPopup _menuPopup;
     private readonly List<(BarMenu Menu, Button Button)> _menuButtons = [];
 
@@ -81,7 +96,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private bool _bandValid;
     private bool _appBarReleased;
     private bool _statusApplied;
-    private int _statusTicks;
+    private int _fallbackTicks;
     private bool _launchpadOpen;
     private bool _disposed;
 
@@ -139,13 +154,24 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         UpdateActiveApp();
         RefreshVisibility();
 
+        // The 1 s tick only re-checks the input language (a couple of cheap user32 calls that
+        // return early when nothing changed) and feeds the open panel's slow refresh counters.
         _statusTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromSeconds(1),
         };
         _statusTimer.Tick += (_, _) => OnStatusTick();
-        RefreshSystemStatus(readNetwork: true);
         _statusTimer.Start();
+
+        _fallbackTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(FallbackIntervalSeconds),
+        };
+        _fallbackTimer.Tick += (_, _) => OnFallbackTick();
+        _fallbackTimer.Start();
+
+        _systemStatus.Changed += OnSystemStatusChanged;
+        RefreshSystemStatus(StatusRefresh.All);
 
         // Warm up the radio and brightness readers in the background so the first Control Center
         // opens already knowing the state.
@@ -261,9 +287,11 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         _bandWatchdog.Stop();
         _clockTimer.Stop();
         _statusTimer.Stop();
+        _fallbackTimer.Stop();
         _wifiSettleTimer.Stop();
         _connectTimer.Stop();
         _brightnessDebounce.Stop();
+        _systemStatus.Changed -= OnSystemStatusChanged;
         _systemStatus.Dispose();
         _menuPopup.Dismissed -= OnMenuPopupDismissed;
         _menuPopup.Dispose();
@@ -337,7 +365,70 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             Dispatcher.BeginInvoke(OnTaskbarCreated);
         }
 
+        if (msg == (int)WM_POWERBROADCAST)
+        {
+            var reason = (int)wParam;
+            if (reason is PbtApmPowerStatusChange or PbtApmBatteryLow or PbtApmResumeSuspend or PbtApmResumeAutomatic or PbtApmResumeCritical)
+            {
+                Dispatcher.BeginInvoke(OnPowerBroadcast);
+            }
+
+            return nint.Zero;
+        }
+
+        if (msg == (int)WM_TIMECHANGE)
+        {
+            // The system clock (manual change, time zone, NTP sync) moved: re-read everything time
+            // related instead of waiting for the next minute boundary.
+            Dispatcher.BeginInvoke(() =>
+            {
+                UpdateClock();
+                RefreshSystemStatus(StatusRefresh.Power | StatusRefresh.Language);
+            });
+            return nint.Zero;
+        }
+
         return nint.Zero;
+    }
+
+    /// <summary>
+    /// The battery/AC state, or the whole machine resume, changed: re-read power, audio and
+    /// network straight away instead of waiting for the slow fallback tick.
+    /// </summary>
+    private void OnPowerBroadcast()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        UpdateClock();
+        _radios.RefreshStates();
+        RefreshSystemStatus(StatusRefresh.Power | StatusRefresh.Audio | StatusRefresh.Network | StatusRefresh.Language);
+    }
+
+    private void OnSystemStatusChanged(StatusRefresh parts)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Core Audio callbacks and NetworkChange events arrive on background threads.
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => OnSystemStatusChanged(parts));
+            return;
+        }
+
+        RefreshSystemStatus(parts);
+        if ((parts & StatusRefresh.Network) != 0
+            && _openPanelId is PanelIds.Wifi or PanelIds.ControlCenter
+            && _radios.WifiState == RadioState.On)
+        {
+            // A network change (connect/disconnect/roam) moved the Wi-Fi panel's ground truth too.
+            LoadWifiState(scan: false);
+        }
     }
 
     private void OnTaskbarCreated()
@@ -405,7 +496,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         }
 
         ApplyTheme();
-        RefreshSystemStatus(readNetwork: false);
+        RefreshSystemStatus(StatusRefresh.Language);
         _panelControl?.ApplyTheme(_theme.Palette);
         RefreshPanels();
     }
@@ -551,10 +642,11 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         }
 
         // The foreground app changed, so its keyboard layout may differ: refresh the language
-        // indicator straight away instead of waiting for the next status tick.
-        RefreshSystemStatus(readNetwork: false);
+        // indicator straight away instead of waiting for the next tick.
+        RefreshSystemStatus(StatusRefresh.Language);
     }
 
+    /// <summary>1 s light tick: input language changes and slow panel refreshes while a panel is open.</summary>
     private void OnStatusTick()
     {
         if (_disposed)
@@ -562,31 +654,63 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             return;
         }
 
-        _statusTicks++;
         if (_launchpadOpen)
         {
             // Launchpad activates itself, so keep the bar above it while it is open.
             EnsureOnTop();
         }
 
-        RefreshSystemStatus(readNetwork: _statusTicks % NetworkPollTicks == 0);
+        RefreshSystemStatus(StatusRefresh.Language);
         OnPanelTick();
     }
 
-    private void RefreshSystemStatus(bool readNetwork)
+    /// <summary>
+    /// 10 s fallback tick. Volume/mute, network, radio and power changes are event-driven, so this
+    /// only reconciles: audio every tick, network and battery/AC every 30 s.
+    /// </summary>
+    private void OnFallbackTick()
     {
         if (_disposed)
         {
             return;
         }
 
-        ApplySystemStatus(_systemStatus.Read(NativeMethods.GetForegroundWindow(), readNetwork));
+        _fallbackTicks++;
+        var parts = StatusRefresh.Audio;
+        if (_fallbackTicks % NetworkFallbackTicks == 0)
+        {
+            parts |= StatusRefresh.Network;
+            _radios.RefreshStates();
+        }
+
+        if (_fallbackTicks % PowerFallbackTicks == 0)
+        {
+            parts |= StatusRefresh.Power;
+        }
+
+        RefreshSystemStatus(parts);
+    }
+
+    private void RefreshSystemStatus(StatusRefresh parts)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ApplySystemStatus(_systemStatus.Refresh(NativeMethods.GetForegroundWindow(), parts));
     }
 
     private void ApplySystemStatus(SystemStatusSnapshot status)
     {
         var previous = _appliedStatus;
         var first = !_statusApplied;
+        var changed = first || status != previous;
+
+        // Publish the new snapshot before refreshing the derived indicators: UpdateConnectivityIndicators
+        // and the panels read _appliedStatus, and must never see last tick's value.
+        _appliedStatus = status;
+        _statusApplied = true;
 
         if (first || !string.Equals(status.InputLanguage, previous.InputLanguage, StringComparison.Ordinal))
         {
@@ -630,9 +754,10 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             }
         }
 
-        _appliedStatus = status;
-        _statusApplied = true;
-        RefreshPanels();
+        if (changed)
+        {
+            RefreshPanels();
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -874,7 +999,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         settle.Tick += (_, _) =>
         {
             settle.Stop();
-            RefreshSystemStatus(readNetwork: false);
+            RefreshSystemStatus(StatusRefresh.Language);
         };
         settle.Start();
     }
@@ -896,7 +1021,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         if (e.Delta != 0)
         {
             _systemStatus.StepVolume(e.Delta > 0);
-            RefreshSystemStatus(readNetwork: false);
+            RefreshSystemStatus(StatusRefresh.Audio);
         }
 
         e.Handled = true;
@@ -1485,13 +1610,13 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     void IPanelActions.SetVolume(int percent)
     {
         _systemStatus.SetVolume(percent);
-        RefreshSystemStatus(readNetwork: false);
+        RefreshSystemStatus(StatusRefresh.Audio);
     }
 
     void IPanelActions.ToggleMute()
     {
         _systemStatus.ToggleMute();
-        RefreshSystemStatus(readNetwork: false);
+        RefreshSystemStatus(StatusRefresh.Audio);
     }
 
     void IPanelActions.SetBrightness(int percent)

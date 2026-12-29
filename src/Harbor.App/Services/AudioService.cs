@@ -9,9 +9,23 @@ internal sealed class AudioService : IDisposable
 {
     private const int ClsctxAll = 0x17;
 
+    private readonly AudioCallbacks _callbacks;
     private IMMDeviceEnumerator? _enumerator;
     private IAudioEndpointVolume? _volume;
+    private bool _deviceCallbackRegistered;
+    private bool _volumeCallbackRegistered;
     private string _deviceId = "";
+
+    public AudioService()
+    {
+        _callbacks = new AudioCallbacks(() => Changed?.Invoke());
+    }
+
+    /// <summary>
+    /// Raised (on a Core Audio thread) when the endpoint volume/mute or the default output device
+    /// changes. Callers that touch UI must marshal to their own thread.
+    /// </summary>
+    public event Action? Changed;
 
     public bool TryRead(out int percent, out bool muted)
     {
@@ -144,6 +158,12 @@ internal sealed class AudioService : IDisposable
         {
             try
             {
+                if (_deviceCallbackRegistered)
+                {
+                    _enumerator.UnregisterEndpointNotificationCallback(_callbacks);
+                    _deviceCallbackRegistered = false;
+                }
+
                 Marshal.FinalReleaseComObject(_enumerator);
             }
             catch (Exception)
@@ -158,7 +178,19 @@ internal sealed class AudioService : IDisposable
     {
         try
         {
-            _enumerator ??= (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+            if (_enumerator is null)
+            {
+                _enumerator = (IMMDeviceEnumerator)new MMDeviceEnumeratorComObject();
+                try
+                {
+                    _deviceCallbackRegistered = _enumerator.RegisterEndpointNotificationCallback(_callbacks) == 0;
+                }
+                catch (Exception)
+                {
+                    _deviceCallbackRegistered = false;
+                }
+            }
+
             if (_enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eConsole, out var device) != 0 || device is null)
             {
                 ResetVolume();
@@ -184,6 +216,15 @@ internal sealed class AudioService : IDisposable
 
                 _volume = volume;
                 _deviceId = id;
+                try
+                {
+                    _volumeCallbackRegistered = volume.RegisterControlChangeNotify(_callbacks) == 0;
+                }
+                catch (Exception)
+                {
+                    _volumeCallbackRegistered = false;
+                }
+
                 return volume;
             }
             finally
@@ -204,6 +245,18 @@ internal sealed class AudioService : IDisposable
         {
             try
             {
+                if (_volumeCallbackRegistered)
+                {
+                    _volume.UnregisterControlChangeNotify(_callbacks);
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            _volumeCallbackRegistered = false;
+            try
+            {
                 Marshal.FinalReleaseComObject(_volume);
             }
             catch (Exception)
@@ -214,5 +267,71 @@ internal sealed class AudioService : IDisposable
         }
 
         _deviceId = "";
+    }
+
+    /// <summary>
+    /// COM-visible sink for Core Audio notifications. The interface signatures use blittable
+    /// pointer arguments so no marshaling is needed on the audio threads; every notification just
+    /// asks the owner to re-read the default device (cheap, and reconciles any state we missed).
+    /// </summary>
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.None)]
+    private sealed class AudioCallbacks : IAudioEndpointVolumeCallback, IMMNotificationClient
+    {
+        private readonly Action _onChanged;
+
+        public AudioCallbacks(Action onChanged) => _onChanged = onChanged;
+
+        int IAudioEndpointVolumeCallback.OnNotify(nint notifyData)
+        {
+            Raise();
+            return 0;
+        }
+
+        int IMMNotificationClient.OnDeviceStateChanged(nint deviceId, int newState)
+        {
+            Raise();
+            return 0;
+        }
+
+        int IMMNotificationClient.OnDeviceAdded(nint deviceId)
+        {
+            Raise();
+            return 0;
+        }
+
+        int IMMNotificationClient.OnDeviceRemoved(nint deviceId)
+        {
+            Raise();
+            return 0;
+        }
+
+        int IMMNotificationClient.OnDefaultDeviceChanged(EDataFlow flow, ERole role, nint defaultDeviceId)
+        {
+            // Only the console/multimedia render roles matter for the playback volume readout.
+            if (flow == EDataFlow.eRender && role is ERole.eConsole or ERole.eMultimedia)
+            {
+                Raise();
+            }
+
+            return 0;
+        }
+
+        int IMMNotificationClient.OnPropertyValueChanged(nint deviceId, nint key)
+        {
+            Raise();
+            return 0;
+        }
+
+        private void Raise()
+        {
+            try
+            {
+                _onChanged();
+            }
+            catch (Exception)
+            {
+            }
+        }
     }
 }
