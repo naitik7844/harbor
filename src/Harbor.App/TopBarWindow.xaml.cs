@@ -46,6 +46,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private const int BrightnessPanelPollTicks = 6;
     private const int ConnectAttemptLimit = 14;
     private const double PanelCornerRadius = 14;
+    private const int BandRetryTicks = 8; // ~1.2 s of retries while Explorer relocates the taskbar
 
     private readonly AppCatalogService _catalog;
     private readonly WindowTrackerService _tracker;
@@ -55,6 +56,8 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private readonly HarborShellActions _shellActions;
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _bandWatchdog;
+    private readonly DispatcherTimer _bandRetryTimer;
+    private int _bandRetryTicks;
     private readonly SystemStatusService _systemStatus = new();
     private readonly DispatcherTimer _statusTimer;
     private readonly DispatcherTimer _fallbackTimer;
@@ -151,6 +154,14 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         _bandWatchdog.Tick += (_, _) => CheckBand();
         _bandWatchdog.Start();
 
+        // Explorer applies a taskbar location change asynchronously, so after a taskbar toggle
+        // re-negotiate the band a few times while it settles (and move the bar to the new band).
+        _bandRetryTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(150),
+        };
+        _bandRetryTimer.Tick += (_, _) => OnBandRetryTick();
+
         _clockTimer = new DispatcherTimer(DispatcherPriority.Background);
         _clockTimer.Tick += (_, _) => UpdateClock();
         UpdateClock();
@@ -231,6 +242,30 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         }
     }
 
+    /// <summary>
+    /// The taskbar was shown or hidden: re-negotiate the AppBar band now and for a short while
+    /// afterwards, because Explorer applies the taskbar's new position asynchronously. The bar
+    /// must end up beneath a visible top-docked taskbar (or back at the top edge when hidden).
+    /// </summary>
+    public void RefreshBandAfterTaskbarChange()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(RefreshBandAfterTaskbarChange);
+            return;
+        }
+
+        _bandRetryTicks = 0;
+        _bandRetryTimer.Stop();
+        Reposition(force: true);
+        _bandRetryTimer.Start();
+    }
+
     /// <summary>Re-raise the bar to the top of the topmost band without activating it.</summary>
     public void EnsureOnTop()
     {
@@ -289,6 +324,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         _disposed = true;
         ReleaseAppBar();
         _bandWatchdog.Stop();
+        _bandRetryTimer.Stop();
         _clockTimer.Stop();
         _statusTimer.Stop();
         _fallbackTimer.Stop();
@@ -549,9 +585,8 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     /// <summary>
     /// Registers/reserves the top band as an AppBar and places the bar window on it. The band is
     /// the full width of the primary monitor, <see cref="BarHeight"/> DIP tall at the current
-    /// display scale, and starts at the top of the monitor — unless another AppBar (for example
-    /// a visible top-docked taskbar when auto-hide is turned off) already occupies the top, in
-    /// which case the shell pushes Harbor's band below it.
+    /// display scale, and starts at the top of the monitor — unless a visible top-docked taskbar
+    /// occupies the top, in which case the band starts directly beneath it.
     /// </summary>
     private void Reposition(bool force)
     {
@@ -578,6 +613,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
 
         var heightPx = TopBar.BandPixels(BarHeight, scaleY);
         var workArea = SystemParameters.WorkArea;
+        var requestedTop = Math.Max(monitor.Top, VisibleTopTaskbarBottom(monitor));
 
         // Our own SETPOS changes the work area; when the work area already starts at the band we
         // reserved (and nothing else asked for a re-negotiation) there is nothing to re-query.
@@ -586,10 +622,10 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             && Math.Abs(workArea.Left * scaleX - _band.Left) <= 1.5
             && Math.Abs(workArea.Top * scaleY - _band.Bottom) <= 1.5;
 
-        if (force || !workAreaMatches)
+        if (force || !workAreaMatches || !_bandValid || _band.Top < requestedTop)
         {
             _appBar ??= new AppBarRegistration(hwnd, WmAppBarCallback);
-            _band = _appBar.ReserveTopBand(monitor.Left, monitor.Top, monitor.Right, heightPx);
+            _band = _appBar.ReserveTopBand(monitor.Left, requestedTop, monitor.Right, heightPx);
             _bandValid = true;
         }
 
@@ -615,6 +651,67 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         {
             Height = BarHeight;
         }
+
+        // Window.Left/Top can get out of sync with the real HWND position (for example after the
+        // shell relocates the taskbar and pushes the AppBar band down): verify the actual window
+        // rectangle and move it natively in physical pixels so the bar never covers the taskbar.
+        if (NativeMethods.GetWindowRect(hwnd, out var actual)
+            && (Math.Abs(actual.Left - _band.Left) > 1
+                || Math.Abs(actual.Top - _band.Top) > 1
+                || Math.Abs(actual.Right - _band.Right) > 1
+                || Math.Abs(actual.Bottom - _band.Bottom) > 1))
+        {
+            NativeMethods.SetWindowPos(
+                hwnd,
+                nint.Zero,
+                _band.Left,
+                _band.Top,
+                Math.Max(1, _band.Right - _band.Left),
+                Math.Max(1, _band.Bottom - _band.Top),
+                NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        }
+    }
+
+    private void OnBandRetryTick()
+    {
+        if (_disposed)
+        {
+            _bandRetryTimer.Stop();
+            return;
+        }
+
+        Reposition(force: true);
+        _bandRetryTicks++;
+        if (_bandRetryTicks >= BandRetryTicks)
+        {
+            _bandRetryTimer.Stop();
+        }
+    }
+
+    /// <summary>
+    /// Bottom edge (physical pixels) of a visible top-docked primary taskbar, or the monitor top
+    /// when there is none. Used as a floor for Harbor's band so Explorer's asynchronous taskbar
+    /// relocation can never leave the bar on top of the taskbar.
+    /// </summary>
+    private static int VisibleTopTaskbarBottom(RECT monitor)
+    {
+        var tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
+        if (tray == nint.Zero || !NativeMethods.IsWindowVisible(tray))
+        {
+            return monitor.Top;
+        }
+
+        if (!NativeMethods.GetWindowRect(tray, out var rect))
+        {
+            return monitor.Top;
+        }
+
+        var topDocked = rect.Top <= monitor.Top + 1
+            && rect.Bottom > rect.Top
+            && rect.Bottom < monitor.Top + ((monitor.Bottom - monitor.Top) / 2)
+            && rect.Left <= monitor.Left + 1
+            && rect.Right >= monitor.Right - 1;
+        return topDocked ? rect.Bottom : monitor.Top;
     }
 
     private void UpdateClock()

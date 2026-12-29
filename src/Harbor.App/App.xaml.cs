@@ -365,6 +365,11 @@ public partial class App : Application
             _taskbar?.Restore();
         }
 
+        // Explorer applies the taskbar's new location asynchronously: make the bar re-negotiate
+        // its AppBar band now and for a short while afterwards so it sits below a restored
+        // top-docked taskbar instead of covering it (and returns to the top edge when hidden).
+        _bar?.RefreshBandAfterTaskbarChange();
+
         // Moving the taskbar changes the work area: re-centre the Dock above it and re-tidy the
         // icons below the bar if enabled.
         _dock?.RefreshPlacement();

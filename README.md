@@ -6,7 +6,7 @@ A personal, open-source macOS-style shell for Windows 11 - a translucent menu ba
 
 ## Status
 
-**Version 0.5.0** - the hidden-taskbar release: the native Windows taskbar is hidden completely while Harbor runs (no bottom-edge reveal, with logo-menu recovery and automatic restore), the logo menu carries the Harbor commands that no longer have a visible tray icon, and the Dock gains a macOS-style Trash behind a divider, live tooltip bubbles, a launch bounce and a glass sheen.
+**Version 0.5.1** - the hidden-taskbar release: the native Windows taskbar is hidden completely while Harbor runs (no bottom-edge reveal, with logo-menu recovery and automatic restore), the logo menu carries the Harbor commands that no longer have a visible tray icon, and the Dock gains a macOS-style Trash behind a divider, live tooltip bubbles, a launch bounce and a glass sheen. Restoring the taskbar now moves the Harbor bar directly beneath it so the taskbar is fully visible again.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
