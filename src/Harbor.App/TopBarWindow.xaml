@@ -107,7 +107,8 @@
                         ToolTip="Harbor"
                         ToolTipService.InitialShowDelay="500"
                         ToolTipService.Placement="Bottom"
-                        Click="OnAppleClick">
+                        Click="OnAppleClick"
+                        MouseEnter="OnAppleHover">
                     <Viewbox Width="15" Height="17.2" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
                             <Path Data="{StaticResource AppleLogo}" Style="{StaticResource BarIconFill}" />

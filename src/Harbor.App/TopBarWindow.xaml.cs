@@ -1,10 +1,13 @@
 using System.ComponentModel;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Harbor.App.Dialogs;
 using Harbor.App.Interop;
+using Harbor.App.MenuBar;
 using Harbor.App.Services;
 using Harbor.Core;
 
@@ -29,9 +32,14 @@ public partial class TopBarWindow : Window, IDisposable
     private readonly DispatcherTimer _clockTimer;
     private readonly SystemStatusService _systemStatus = new();
     private readonly DispatcherTimer _statusTimer;
+    private readonly BarMenuPopup _menuPopup;
+    private readonly List<(BarMenu Menu, Button Button)> _menuButtons = [];
 
     private TopBarState _state = new();
     private SystemStatusSnapshot _appliedStatus = new();
+    private IReadOnlyList<BarMenu> _menus = [];
+    private string _menuKey = "";
+    private string? _openMenuId;
     private nint _settingsWindow;
     private bool _statusApplied;
     private int _statusTicks;
@@ -53,6 +61,8 @@ public partial class TopBarWindow : Window, IDisposable
         _openLaunchpad = openLaunchpad;
 
         InitializeComponent();
+        _menuPopup = new BarMenuPopup(_theme);
+        _menuPopup.Dismissed += OnMenuPopupDismissed;
         ApplyTheme();
 
         _theme.Changed += OnThemeChanged;
@@ -138,6 +148,11 @@ public partial class TopBarWindow : Window, IDisposable
         var target = _tracker.IsFullscreen ? Visibility.Hidden : Visibility.Visible;
         if (Visibility != target)
         {
+            if (target == Visibility.Hidden)
+            {
+                CloseMenu();
+            }
+
             Visibility = target;
         }
     }
@@ -153,6 +168,8 @@ public partial class TopBarWindow : Window, IDisposable
         _clockTimer.Stop();
         _statusTimer.Stop();
         _systemStatus.Dispose();
+        _menuPopup.Dismissed -= OnMenuPopupDismissed;
+        _menuPopup.Dispose();
         _theme.Changed -= OnThemeChanged;
         _tracker.Changed -= OnTrackerChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
@@ -358,7 +375,230 @@ public partial class TopBarWindow : Window, IDisposable
         _statusApplied = true;
     }
 
-    private void OnAppleClick(object sender, RoutedEventArgs e) => _openLaunchpad();
+    // ---------------------------------------------------------------------------------------
+    // Menu bar menus: logo menu, live Win32 menus or curated menus for the active app.
+    // ---------------------------------------------------------------------------------------
+
+    private IReadOnlyList<BarMenuItem> BuildAppleMenuItems()
+        => AppleMenuBuilder.Build(
+            _theme,
+            () => AboutDialog.Show(_theme),
+            _openLaunchpad,
+            LaunchSettings,
+            OpenTaskManager).Items;
+
+    private void OnAppleClick(object sender, RoutedEventArgs e)
+    {
+        if (_openMenuId == AppleMenuBuilder.MenuId && _menuPopup.IsOpen)
+        {
+            CloseMenu();
+            return;
+        }
+
+        OpenMenu(AppleMenuBuilder.MenuId, AppleButton, BuildAppleMenuItems);
+    }
+
+    private void OnAppleHover(object sender, MouseEventArgs e)
+    {
+        if (_openMenuId is not null && _openMenuId != AppleMenuBuilder.MenuId)
+        {
+            OpenMenu(AppleMenuBuilder.MenuId, AppleButton, BuildAppleMenuItems);
+        }
+    }
+
+    private void UpdateActiveApp()
+    {
+        _state = TopBar.FromGroups(_tracker.Groups);
+        if (_launchpadOpen)
+        {
+            AppNameText.Text = "Launchpad";
+            ApplyMenus("launchpad", nint.Zero, "Launchpad");
+            return;
+        }
+
+        if (!_state.HasActiveWindow)
+        {
+            AppNameText.Text = "Desktop";
+            ApplyMenus("desktop", nint.Zero, "Desktop");
+            return;
+        }
+
+        var group = _tracker.Groups.FirstOrDefault(g => g.ActiveWindow?.Handle == _state.ActiveHandle);
+        var entry = FindCatalogEntry(group);
+
+        // The bar shows the app's name only ("Notepad", "Google Chrome"), not the window or
+        // tab title ("my.ini - Notepad"). Preferred order: the same catalogue name the dock
+        // and Launchpad use, then the executable's friendly name, then the window title.
+        var name = ResolveAppName(entry);
+        AppNameText.Text = name;
+        ApplyMenus($"win:{_state.ActiveHandle}", _state.ActiveHandle, name);
+    }
+
+    private void ApplyMenus(string key, nint hwnd, string appName)
+    {
+        if (_menuKey == key)
+        {
+            return;
+        }
+
+        _menuKey = key;
+        CloseMenu();
+        _menus = hwnd == nint.Zero ? [] : BuildMenus(hwnd, appName);
+        BuildMenuButtons();
+    }
+
+    private IReadOnlyList<BarMenu> BuildMenus(nint hwnd, string appName)
+    {
+        // Classic Win32 menus are shown as they are, with their real commands and states.
+        var live = LiveMenuReader.TryRead(hwnd);
+        if (live is { Count: > 0 })
+        {
+            return live;
+        }
+
+        // Apps that draw their own title bar keep no HMENU, so map them to verified shortcuts.
+        var window = FindWindowInfo(hwnd);
+        var profile = AppMenuProfiles.Resolve(
+            window?.ExecutablePath,
+            window?.ProcessName,
+            window?.ClassName,
+            appName);
+        return CuratedMenus.Build(profile, hwnd, appName, () => AboutDialog.Show(_theme));
+    }
+
+    private WindowInfo? FindWindowInfo(nint hwnd)
+    {
+        foreach (var group in _tracker.Groups)
+        {
+            foreach (var window in group.Windows)
+            {
+                if (window.Handle == hwnd)
+                {
+                    return window;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private void BuildMenuButtons()
+    {
+        AppMenusPanel.Children.Clear();
+        _menuButtons.Clear();
+        foreach (var menu in _menus)
+        {
+            var item = menu;
+            var button = new Button
+            {
+                Style = (Style)FindResource("BarMenuButton"),
+                Content = item.Title,
+            };
+            button.Click += (_, _) => OnAppMenuClick(item, button);
+            button.MouseEnter += (_, _) => OnAppMenuHover(item, button);
+            _menuButtons.Add((item, button));
+            AppMenusPanel.Children.Add(button);
+        }
+    }
+
+    private void OnAppMenuClick(BarMenu menu, Button button)
+    {
+        if (_openMenuId == menu.Id && _menuPopup.IsOpen)
+        {
+            CloseMenu();
+            return;
+        }
+
+        OpenMenu(menu.Id, button, () => FreshItems(menu));
+    }
+
+    private void OnAppMenuHover(BarMenu menu, Button button)
+    {
+        if (_openMenuId is not null && _openMenuId != menu.Id)
+        {
+            OpenMenu(menu.Id, button, () => FreshItems(menu));
+        }
+    }
+
+    private IReadOnlyList<BarMenuItem> FreshItems(BarMenu menu)
+    {
+        if (menu.IsLive && _state.HasActiveWindow)
+        {
+            // Re-read at open time so checkmarks and enabled states reflect the app right now.
+            var live = LiveMenuReader.TryRead(_state.ActiveHandle);
+            var fresh = live?.FirstOrDefault(m => m.Id == menu.Id);
+            if (fresh is not null)
+            {
+                return fresh.Items;
+            }
+        }
+
+        return menu.Items;
+    }
+
+    private void OpenMenu(string id, Button anchor, Func<IReadOnlyList<BarMenuItem>> itemsProvider)
+    {
+        var items = itemsProvider();
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        _openMenuId = id;
+        SetOpenButton(id);
+        _menuPopup.Open(items, anchor, PopupAlign.Left, offsetX: 0, offsetY: 0, minWidth: 212);
+    }
+
+    private void CloseMenu()
+    {
+        _openMenuId = null;
+        SetOpenButton(null);
+        if (_menuPopup.IsOpen)
+        {
+            _menuPopup.Dismiss();
+        }
+    }
+
+    private void OnMenuPopupDismissed()
+    {
+        _openMenuId = null;
+        SetOpenButton(null);
+    }
+
+    private void SetOpenButton(string? id)
+    {
+        AppleButton.Tag = id == AppleMenuBuilder.MenuId ? "Open" : null;
+        foreach (var (menu, button) in _menuButtons)
+        {
+            button.Tag = menu.Id == id ? "Open" : null;
+        }
+    }
+
+    private AppEntry? FindCatalogEntry(AppWindowGroup? group)
+    {
+        var exe = group?.ActiveWindow?.ExecutablePath ?? "";
+        var entry = exe.Length > 0 ? _catalog.FindForExecutable(exe) : null;
+        if (entry is null && group is not null && WindowFilter.IsFrameKey(group.Key))
+        {
+            entry = _catalog.FindByName(group.DisplayName);
+        }
+
+        return entry;
+    }
+
+    private string ResolveAppName(AppEntry? entry)
+    {
+        if (entry is not null && !string.IsNullOrWhiteSpace(entry.Name))
+        {
+            return entry.Name;
+        }
+
+        return string.IsNullOrWhiteSpace(_state.AppName) ? _state.Title : _state.AppName;
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Right-side indicators.
+    // ---------------------------------------------------------------------------------------
 
     private void OnLanguageClick(object sender, RoutedEventArgs e)
     {
@@ -405,6 +645,34 @@ public partial class TopBarWindow : Window, IDisposable
 
     private async void OnBatteryClick(object sender, RoutedEventArgs e)
         => await LaunchSettings("ms-settings:powersleep");
+
+    /// <summary>Open Task Manager and bring it forward (it would otherwise open behind the active app).</summary>
+    private async Task OpenTaskManager()
+    {
+        var existing = NativeMethods.FindWindow("TaskManagerWindow", null);
+        if (existing != nint.Zero)
+        {
+            ShellLauncher.BringToFront(existing);
+            return;
+        }
+
+        ShellLauncher.Launch("taskmgr.exe", null, null);
+        for (var attempt = 0; attempt < 30; attempt++)
+        {
+            await Task.Delay(150);
+            if (_disposed)
+            {
+                return;
+            }
+
+            var hwnd = NativeMethods.FindWindow("TaskManagerWindow", null);
+            if (hwnd != nint.Zero)
+            {
+                ShellLauncher.BringToFront(hwnd);
+                return;
+            }
+        }
+    }
 
     private async Task LaunchSettings(string uri)
     {
@@ -495,51 +763,5 @@ public partial class TopBarWindow : Window, IDisposable
         }, nint.Zero);
 
         return byTitle != nint.Zero ? byTitle : byNew;
-    }
-
-    private void UpdateActiveApp()
-    {
-        _state = TopBar.FromGroups(_tracker.Groups);
-        if (_launchpadOpen)
-        {
-            AppNameText.Text = "Launchpad";
-            return;
-        }
-
-        if (!_state.HasActiveWindow)
-        {
-            AppNameText.Text = "Desktop";
-            return;
-        }
-
-        var group = _tracker.Groups.FirstOrDefault(g => g.ActiveWindow?.Handle == _state.ActiveHandle);
-        var entry = FindCatalogEntry(group);
-
-        // The bar shows the app's name only ("Notepad", "Google Chrome"), not the window or
-        // tab title ("my.ini - Notepad"). Preferred order: the same catalogue name the dock
-        // and Launchpad use, then the executable's friendly name, then the window title.
-        AppNameText.Text = ResolveAppName(entry);
-    }
-
-    private AppEntry? FindCatalogEntry(AppWindowGroup? group)
-    {
-        var exe = group?.ActiveWindow?.ExecutablePath ?? "";
-        var entry = exe.Length > 0 ? _catalog.FindForExecutable(exe) : null;
-        if (entry is null && group is not null && WindowFilter.IsFrameKey(group.Key))
-        {
-            entry = _catalog.FindByName(group.DisplayName);
-        }
-
-        return entry;
-    }
-
-    private string ResolveAppName(AppEntry? entry)
-    {
-        if (entry is not null && !string.IsNullOrWhiteSpace(entry.Name))
-        {
-            return entry.Name;
-        }
-
-        return string.IsNullOrWhiteSpace(_state.AppName) ? _state.Title : _state.AppName;
     }
 }
