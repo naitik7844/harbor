@@ -159,11 +159,11 @@ Harbor adds a notification-area icon (it may live in the Windows 11 overflow fly
 
 On startup (when `taskbar.autoHideNative` is true, the default) Harbor gives the top edge to its own bar:
 
-- The first time it runs, Harbor saves the taskbar's current location, auto-hide flag and `StuckRects3` bytes to `%APPDATA%\Harbor\taskbar-backup.json`. The backup is never overwritten, so the original setup can always be restored.
+- The first time it runs, Harbor saves the taskbar's current location, auto-hide flag and `StuckRects3` bytes to `%APPDATA%\Harbor\taskbar-backup.json`. While Harbor keeps the taskbar hidden the backup is never overwritten; it is kept until Harbor restores the original setup (on exit or when the option is turned off), so the original setup can always be recovered.
 - It moves the native taskbar to the bottom of the primary monitor and enables auto-hide through the documented `StuckRects3` settings plus an `SHAppBarMessage` work-area change, then notifies Explorer. Explorer is never terminated or patched.
 - The Windows taskbar can still be revealed by pointing at the bottom edge or with `Win+T`; a tray overflow flyout works as usual.
 - **Recovery:** turn off **Auto-hide Windows Taskbar** in the tray menu to restore the original location, auto-hide flag and work area immediately; turning it back on re-applies the bottom auto-hide setup. Exiting Harbor normally restores the original taskbar as well.
-- A watchdog checks the taskbar position while Harbor runs and re-applies it if Windows moves it back to the top.
+- The `StuckRects3` / `TaskbarLocation` values persist, so Explorer starts with the bottom auto-hide taskbar again after a sign-in or if Explorer restarts; Harbor also re-registers its AppBar strip when Explorer broadcasts `TaskbarCreated`.
 - Toggling the taskbar changes the work area: the bar's AppBar strip, the Dock placement and the desktop-icon layout update to match.
 
 ### Dock
