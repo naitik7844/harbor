@@ -1,23 +1,28 @@
 # Harbor
 
-A personal, open-source macOS-style shell for Windows 11 - a translucent menu bar with app menus and Control Center, a magnifying dock, and a Launchpad app grid - built as a native WPF app (.NET 9) that runs alongside the Windows taskbar. No admin rights, no DLL injection, no Explorer patching, no network access.
+A personal, open-source macOS-style shell for Windows 11 - a translucent menu bar with app menus and Control Center, a tidy desktop grid, a glass Dock and a Launchpad app grid - built as a native WPF app (.NET 9). No admin rights, no DLL injection, no Explorer patching, no network access.
 
 > Harbor is an independent project. It is not affiliated with, endorsed by, or sponsored by Apple.
 
 ## Status
 
-**Version 0.3.0** - the macOS-style menu bar is complete: logo menu, live/curated app menus, Control Center and the Wi-Fi, Bluetooth, Sound and Battery panels, and an optional traffic-light overlay on the foreground window.
+**Version 0.4.0** - the repair release: one menu bar at the real top edge (the native taskbar moves to the bottom and auto-hides, with a tray toggle and automatic restore), one event-driven system-status source, real desktop menus, tidy desktop icons with a one-time backup and restore, and a refined glass Dock.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 1 | Solution layout, core layout/filter logic, Dock window alongside the native taskbar, pinned + running apps, settings persistence | Done |
+| 1 | Solution layout, core layout/filter logic, Dock window, pinned + running apps, settings persistence | Done |
 | 2 | Install/uninstall scripts, Start with Windows, tray icon, second-launch handoff, Launchpad (search, paged grid, keyboard navigation) | Done |
-| 3 | Menu bar shell (30 DIP acrylic bar, light/dark themes, Inter typography), popup engine, logo menu and dynamic app menus (live Win32 menus + curated profiles) | Done |
+| 3 | Menu bar shell (30 DIP bar, light/dark themes, Inter typography), popup engine, logo menu and dynamic app menus (live Win32 menus + curated profiles) | Done |
 | 4 | Control Center, Wi-Fi, Bluetooth, Sound and Battery panels with live bar indicators | Done |
 | 5 | Window traffic lights overlay with tray toggle, tests, README, Release packaging | Done |
-| Later (opt-in) | Settings UI, CPU / memory and media tiles, tray icon forwarding, hiding the native taskbar | Planned |
+| 6 | Single top bar: AppBar top strip, native taskbar moved to the bottom and auto-hidden with backup/restore, watchdog and tray toggle | Done |
+| 7 | One event-driven system-status snapshot for battery, Wi-Fi/Ethernet, Bluetooth, volume, clock and input language | Done |
+| 8 | Real desktop shell context menu and trimmed app menus (real commands only, no invented shortcuts) | Done |
+| 9 | Tidy desktop icons on the shell grid, one-time layout backup, restore, Dock area reserved, DPI/work-area aware | Done |
+| 10 | Dock refinement: acrylic backplate, soft shadow, themed border, running dots and placement above the work area | Done |
+| Later (opt-in) | Settings UI, CPU / memory and media tiles, tray icon forwarding | Planned |
 
-Everything targets the primary monitor. The Windows taskbar stays visible and untouched, and the Windows key is never hooked.
+Everything targets the primary monitor, and the Windows key is never hooked.
 
 ## Requirements
 
@@ -71,7 +76,7 @@ dotnet publish src\Harbor.App\Harbor.App.csproj -c Release -r win-x64 --self-con
 
 ### Menu bar
 
-A 30 DIP tall translucent bar spans the full width of the primary monitor at the top of the work area - directly beneath the native taskbar when the taskbar is docked at the top, or at the top edge of the screen otherwise. It has a real backdrop blur (acrylic) behind a subtle glass tint and a 1 DIP hairline, Inter typography (embedded, SIL OFL), and follows the Windows light/dark app theme live. Like the dock, the bar is a no-activate tool window: clicking it never pulls focus away from the app you are using.
+A 30 DIP tall translucent bar spans the full width of the primary monitor at the **actual top edge**. It claims that strip as a docked AppBar so windows start below it, and on startup Harbor moves the native Windows taskbar to the bottom and turns on auto-hide (see *Native taskbar* below) so only one bar is visible at the top. It has a real backdrop blur (acrylic) behind a subtle glass tint and a 1 DIP hairline, Inter typography (embedded, SIL OFL), and follows the Windows light/dark app theme live. Like the dock, the bar is a no-activate tool window: clicking it never pulls focus away from the app you are using. If the native taskbar is put back at the top (tray toggle off), the bar sits directly beneath it rather than overlapping.
 
 **Left cluster - `[ logo ] [ active app name ] [ app menus ]`**
 
@@ -88,7 +93,8 @@ A 30 DIP tall translucent bar spans the full width of the primary monitor at the
     - *Chrome / Chromium, Edge, Brave, Vivaldi, Opera*: **File** (new tab/window/incognito, close tab, close window, print), **Edit** (undo/redo, cut/copy/paste, select all, find, find next/previous), **View** (reload, force reload, zoom in/out/reset, full screen, developer tools), **History** (back, forward, show history, downloads), **Bookmarks** (bookmark page, bookmarks bar, bookmark manager), **Window** (minimize, zoom, close), **Help** (browser help).
     - *File Explorer*: **File** (new window/tab/folder, close), **Edit** (undo, cut/copy/paste, select all, rename), **View** (refresh, address bar, search, preview pane, full screen), **Go** (back, forward, up), **Window** (minimize, zoom, close), **Help** (About Windows).
     - *Notepad*: **File** (new tab/window, open, save, save as, print, close tab, close), **Edit** (undo/redo, cut/copy/paste, find, find next, replace, select all, time/date), **View** (zoom in/out, restore default zoom, full screen), **Window** (minimize, zoom, close), **Help** (About Windows).
-    - *Everything else*: a generic **File / Edit / View / Window / Help** set of the same kind of real shortcut commands, with **About Harbor** and **About Windows** under Help.
+    - *Desktop* (no app focused): the **real desktop shell menu** read live from the desktop's `IShellView` - the same **File Explorer** and **Desktop** menus Windows shows on a desktop right-click (New, View, Sort by, Refresh, ...), with checked/enabled state and command IDs. If Explorer's desktop view is unavailable, a minimal real fallback offers **Refresh**, **Open File Explorer** and **About Harbor**.
+    - *Everything else*: only real window commands that Harbor applies itself - **Window** (minimize, zoom, close) and **Help** (About Harbor, About Windows). No guessed shortcuts or fake app menus.
 - **Behaviour.** Clicking a title opens its menu; clicking the open title again closes it. While a menu is open, hovering another title switches to that menu immediately. `Esc`, a click outside, or switching to another app dismisses it. Popups are rounded, shadowed acrylic cards that fade and slide in, anchored under their title.
 
 **Right cluster - `[ ENG IN ] [ Control Center ] [ Wi-Fi ] [ Bluetooth ] [ Volume ] [ Battery % ] [ date time ]`**
@@ -147,20 +153,44 @@ A full work-area overlay with a dark scrim, an always-focused search box and a p
 Harbor adds a notification-area icon (it may live in the Windows 11 overflow flyout depending on your taskbar settings).
 
 - **Left click or double click** opens Launchpad. On Windows 11 a double-click in the overflow flyout arrives as two left clicks; Launchpad ignores backdrop clicks for a moment after opening so the second click does not immediately dismiss it.
-- **Right click** opens the menu: **Open Launchpad**, **Show Dock**, **Start with Windows** (checkable), **Window Traffic Lights** (checkable), **Exit Harbor**.
+- **Right click** opens the menu: **Open Launchpad**, **Show Dock**, **Start with Windows** (checkable), **Window Traffic Lights** (checkable), **Auto-hide Windows Taskbar** (checkable), **Tidy Desktop Icons** (checkable), **Restore Icon Layout**, **Exit Harbor**.
+
+### Native taskbar
+
+On startup (when `taskbar.autoHideNative` is true, the default) Harbor gives the top edge to its own bar:
+
+- The first time it runs, Harbor saves the taskbar's current location, auto-hide flag and `StuckRects3` bytes to `%APPDATA%\Harbor\taskbar-backup.json`. The backup is never overwritten, so the original setup can always be restored.
+- It moves the native taskbar to the bottom of the primary monitor and enables auto-hide through the documented `StuckRects3` settings plus an `SHAppBarMessage` work-area change, then notifies Explorer. Explorer is never terminated or patched.
+- The Windows taskbar can still be revealed by pointing at the bottom edge or with `Win+T`; a tray overflow flyout works as usual.
+- **Recovery:** turn off **Auto-hide Windows Taskbar** in the tray menu to restore the original location, auto-hide flag and work area immediately; turning it back on re-applies the bottom auto-hide setup. Exiting Harbor normally restores the original taskbar as well.
+- A watchdog checks the taskbar position while Harbor runs and re-applies it if Windows moves it back to the top.
+- Toggling the taskbar changes the work area: the bar's AppBar strip, the Dock placement and the desktop-icon layout update to match.
 
 ### Dock
 
-- **Magnification** - hovering the dock grows icons with a cosine falloff; the pill widens and stays centred.
+- **Glass pill** - the pill's acrylic glass lives in a separate pill-sized, click-through, no-activate topmost backplate window directly under the Dock, so Windows' real acrylic blur and tint are clipped to the rounded outline (via a rounded window region) without blurring the icons. The Dock window above draws the icons, a 1 DIP themed hairline border and a soft shadow ring around the pill (the pill's interior is clipped out of the shadow so the glass stays crisp). With Windows transparency effects off, the Dock paints an opaque themed pill instead and hides the backplate. Both themes have their own Dock tint, border, shadow strength and running-dot colours.
+- **Magnification** - hovering the dock grows icons with a cosine falloff; the pill widens and stays centred, and the glass backplate follows the pill every frame.
 - **Left-click a pinned app** - launches it if it is not running; brings it forward if it is; minimises it when it is already the active app with one window; cycles windows when the app has several.
 - **Left-click an unpinned running app** - same activation behaviour. The app stays unpinned until you choose **Pin to Dock**; it disappears from the dock when its last window closes.
 - **Running indicator** - a dot under the icon marks a running app; the dot is brighter for the active window.
 - **Right-click an icon** - open a new window, close the window / all windows, pin or unpin, exit.
 - **Right-click the dock background** - open Launchpad, reload the app catalogue, open `settings.json`, toggle **Start with Windows**, exit.
 - **Fullscreen apps** - the dock hides while a fullscreen window covers the primary monitor and returns afterwards.
-- Clicks outside the pill (including the transparent room reserved for magnification) pass through to the window underneath.
+- Clicks outside the pill (including the transparent room reserved for magnification and the shadow) pass through to the window underneath.
+- **Placement** - centred horizontally on the work area with the pill's bottom edge `dock.bottomMargin` above the work area bottom; it re-centres when the work area changes (taskbar toggle, resolution or display-scaling change).
+- Tooltips, context menus and separators follow the same light/dark palette as the bar and Dock.
 
 Pinned apps are matched to running windows by executable. Packaged apps are handled on a best-effort basis: Store Notepad running from `WindowsApps` matches the System32 alias by image name, and UWP-style apps hosted by `ApplicationFrameHost.exe` (Settings, Calculator, ...) are grouped by window title and matched by name.
+
+### Desktop icons
+
+When `desktop.autoTidyIcons` is true (the default), Harbor arranges the desktop icons on the shell's own grid about 1.5 seconds after startup (and again after a display or taskbar work-area change):
+
+- It talks to the desktop's real `IFolderView` through COM interop: it reads Explorer's own icon spacing and the current grid phase (for example 95 x 102 px at 125% scaling; the fallback is 76 x 82 DIP scaled by the window DPI), plans a clean column-major grid on that spacing, keeps the existing grid anchor, skips cells that intersect the rectangle the Dock and its hover room occupy, and applies positions with `SelectAndPositionItems`. The result is read back and logged. It works with the desktop's existing icon view mode rather than changing it.
+- Before the first tidy, the original positions of every icon are saved once to `%APPDATA%\Harbor\desktop-icons-backup.json` (keyed by the shell's parsing name, falling back to the display name). That file is never overwritten, so repeated launches and toggles stay idempotent.
+- It only changes icon presentation positions. It never deletes, renames, moves or modifies files or shortcuts, and it never hides desktop icons.
+- **Restore Icon Layout** in the tray menu puts every icon back where it was before Harbor's first tidy and turns `desktop.autoTidyIcons` off. **Tidy Desktop Icons** toggles the automatic tidy (and tidies immediately when enabled).
+- The grid is planned around the current work area (below the menu bar's AppBar strip) and the Dock's reserved rectangle, so icons never overlap either; when the layout changes, icons are re-planned and the Dock area is left clear.
 
 ### Start with Windows
 
@@ -177,12 +207,15 @@ Harbor is single-instance per Windows session (named mutex `Local\Harbor.Shell`)
 
 ## Settings
 
-On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%APPDATA%\Harbor\harbor.log`.
+On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%APPDATA%\Harbor\harbor.log`. Two one-time backups live next to them: `taskbar-backup.json` (the native taskbar setup before Harbor first moved it) and `desktop-icons-backup.json` (the desktop icon positions before Harbor first tidied them).
 
 ```json
 {
   "general": {
     "startWithWindows": true
+  },
+  "taskbar": {
+    "autoHideNative": true
   },
   "menuBar": {
     "showWindowTrafficLights": true
@@ -202,29 +235,34 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
     "columns": 7,
     "blurBackdrop": true
   },
+  "desktop": {
+    "autoTidyIcons": true
+  },
   "pinnedApps": [ ... ]
 }
 ```
 
 - `general.startWithWindows` - register Harbor in the current user's `Run` key (default `true`). Settings files from Phase 1 have no `general` section; they inherit the default and are rewritten with the section added on first load.
+- `taskbar.autoHideNative` - move the native taskbar to the bottom and auto-hide it so Harbor's bar owns the top edge (default `true`). Files without a `taskbar` section inherit `true`. The tray checkbox writes this value; turning it off restores the original taskbar.
 - `menuBar.showWindowTrafficLights` - draw the Close / Minimize / Zoom overlay over the foreground window's native caption (default `true`). Settings files that predate the menu bar have no `menuBar` section; they inherit the default and are rewritten with the section added. The tray menu toggle writes this value.
 - `launcher.iconSize` (48-128 DIP) and `launcher.columns` (3-12) size the Launchpad grid.
 - `launcher.blurBackdrop` - when `true` the dark scrim is a little more translucent so the desktop shows through; when `false` it is nearly opaque. It is a scrim, not a real blur (see Known limitations).
+- `desktop.autoTidyIcons` - tidy the desktop icons on startup and after display/work-area changes (default `true`). Files without a `desktop` section inherit `true`. **Restore Icon Layout** sets it to `false`.
 - Dock geometry and `pinnedApps` work as in Phase 1.
 
 Values are clamped to sane ranges when the file is loaded. Pins created by the dock (for example via **Pin to Dock**) are saved here; edit the file and restart Harbor to change geometry or Launchpad options. Changes made through the menus are written immediately. The menu bar always follows the Windows light/dark theme and does not need an entry here.
 
 ## How it works
 
-- `src/Harbor.Core` - pure logic with no Windows dependencies: magnification/arrangement math (`DockLayout`), window filtering and grouping (`WindowFilter`), pin matching (`PinMatcher`), fullscreen detection geometry (`FullscreenDetector`), Launchpad search ranking (`AppSearch`), Launchpad grid paging and navigation (`LaunchpadGrid`), top-bar clock/date and active-window state (`TopBar`), system-indicator formatting, bucketing, tooltips and glyphs (`SystemStatus`), menu profile selection (`AppMenuProfiles`), traffic-light eligibility rules (`TrafficLightPolicy`), auto-start command formatting/matching (`StartupCommand`), settings JSON (`HarborSettings`). Covered by xUnit tests in `tests/Harbor.Core.Tests`.
+- `src/Harbor.Core` - pure logic with no Windows dependencies: magnification/arrangement math (`DockLayout`), desktop icon grid planning (`DesktopIconLayout`, `GridRect`, `IconCell`), window filtering and grouping (`WindowFilter`), pin matching (`PinMatcher`), fullscreen detection geometry (`FullscreenDetector`), Launchpad search ranking (`AppSearch`), Launchpad grid paging and navigation (`LaunchpadGrid`), top-bar clock/date and active-window state (`TopBar`), system-indicator formatting, bucketing, tooltips and glyphs (`SystemStatus`), menu profile selection (`AppMenuProfiles`), traffic-light eligibility rules (`TrafficLightPolicy`), auto-start command formatting/matching (`StartupCommand`), settings JSON (`HarborSettings`). Covered by xUnit tests in `tests/Harbor.Core.Tests`.
 - `src/Harbor.App` - WPF shell:
-  - `TopBarWindow` - the 30 DIP layered menu bar (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) at the top of the work area. It owns the left menu buttons and right indicators, opens the shared menu popup (`BarMenuPopup`) and panel popup (`BarPopup`), runs the one-second status timer and panel refresh timers, and repositions itself when the work area changes. `IsOverlaySuppressed` tells the traffic-light overlay when a Harbor surface is open.
-  - `MenuBar/` - `BarPopup` is the acrylic popup engine: an exact-card layered window with rounded region (`BackdropNative.ApplyRoundedRegion`), a separate click-through shadow window (`BarShadowWindow`), fade/slide animations, anchor alignment, `Refit` while content changes size, press-exempt anchors, and a 45 ms dismissal poll for `Esc`, outside presses and deactivation. `BarMenuPopup` + `MenuListView` render menu items (glyphs, shortcuts, checkmarks, radio dots, submenus, disabled rows, hover tracking) and `AppleMenuBuilder` / `CuratedMenus` / `LiveMenuReader` supply the items. `WindowCommands` posts window commands and sends verified shortcuts to the foreground app. `ControlCenterPanel`, `WifiPanel`, `BluetoothPanel`, `VolumePanel` and `BatteryPanel` are code-built panels over shared `PanelUi` helpers, driven by `PanelState`. `TrafficLightsWindow` is the foreground-window overlay described above.
-  - `Interop/` - P/Invoke: `NativeMethods` (windows, DWM bounds/cloaking, DPI, `WM_SYSCOMMAND`, token elevation, input language messages, power status), `BackdropNative` (`SetWindowCompositionAttribute` acrylic + rounded window regions), `MenuNative` (menu reading, `WM_COMMAND`), `AudioInterop` (Core Audio COM), `WindowEnumerator` / `ProcessInspector` / `ShortcutResolver`.
-  - `Services/` - `ThemeService` follows and toggles Windows' light/dark app theme and broadcasts `WM_SETTINGCHANGE`; `SystemStatusService` + `AudioService` read the foreground keyboard layout, detect Wi-Fi/Ethernet from adapters with a default gateway, read battery state and read/set/step/mute the default playback device; `RadioService` wraps WinRT `Radio`; `WifiService` wraps `wlanapi.dll` (scan, query connected SSID, profile list, connect); `BluetoothService` enumerates paired WinRT `BluetoothDevice`s; `BrightnessService` uses WMI; `SystemActions` runs sleep / lock / shutdown commands. `AppCatalogService` scans Start-menu `.lnk` files and resolves icons via `IShellLink` + `PrivateExtractIcons`/`SHGetFileInfo`; `ShellLauncher` starts apps with `Process.Start` and `UseShellExecute` and brings Settings to the front.
+  - `TopBarWindow` - the 30 DIP layered menu bar (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) at the top edge. It claims the top strip as an AppBar (`AppBarNative`), owns the left menu buttons and right indicators, opens the shared menu popup (`BarMenuPopup`) and panel popup (`BarPopup`), and repaints its indicators from the shared `SystemStatusService` snapshot on timer/power/theme events. `IsOverlaySuppressed` tells the traffic-light overlay when a Harbor surface is open.
+  - `MenuBar/` - `BarPopup` is the acrylic popup engine: an exact-card layered window with rounded region (`BackdropNative.ApplyRoundedRegion`), a separate click-through shadow window (`BarShadowWindow`), fade/slide animations, anchor alignment, `Refit` while content changes size, press-exempt anchors, and a 45 ms dismissal poll for `Esc`, outside presses and deactivation. `BarMenuPopup` + `MenuListView` render menu items (glyphs, shortcuts, checkmarks, radio dots, submenus, disabled rows, hover tracking); `AppleMenuBuilder` / `CuratedMenus` / `LiveMenuReader` / `DesktopShellMenu` supply the items (`DesktopShellMenu` reads the desktop's real `IContextMenu` asynchronously and falls back to Refresh / Open File Explorer / About Harbor). `WindowCommands` posts window commands and sends verified shortcuts to the foreground app. `ControlCenterPanel`, `WifiPanel`, `BluetoothPanel`, `VolumePanel` and `BatteryPanel` are code-built panels over shared `PanelUi` helpers, driven by `PanelState`. `TrafficLightsWindow` is the foreground-window overlay described above.
+  - `Interop/` - P/Invoke: `NativeMethods` (windows, DWM bounds/cloaking, DPI, `WM_SYSCOMMAND`, token elevation, input language messages, power status, primary work area), `AppBarNative` (top-strip AppBar registration), `DesktopIconNative` (`IFolderView`, `IEnumIDList`, `ILClone`, `SHGetNameFromIDList`), `BackdropNative` (`SetWindowCompositionAttribute` acrylic + rounded window regions), `MenuNative` (menu reading, `WM_COMMAND`), `ShellMenuNative` (desktop `IShellView`/`IContextMenu`), `AudioInterop` (Core Audio COM), `WindowEnumerator` / `ProcessInspector` / `ShortcutResolver`.
+  - `Services/` - `ThemeService` follows and toggles Windows' light/dark app theme, broadcasts `WM_SETTINGCHANGE` and keeps the application-level tooltip/context-menu resources in sync; `SystemStatusService` publishes one event-driven snapshot (foreground keyboard layout, Wi-Fi/Ethernet state, battery state, volume/mute) that the bar and panels read, backed by `AudioService`, `WifiService`, `RadioService`, `BluetoothService` and `BrightnessService`; `TaskbarService` saves the one-time taskbar backup and moves/auto-hides/restores the native taskbar with an `SHAppBarMessage` work-area update and a watchdog; `DesktopIconService` reads and repositions desktop icons through `IFolderView` with its one-time backup/restore; `SystemActions` runs sleep / lock / shutdown commands. `AppCatalogService` scans Start-menu `.lnk` files and resolves icons via `IShellLink` + `PrivateExtractIcons`/`SHGetFileInfo`; `ShellLauncher` starts apps with `Process.Start` and `UseShellExecute` and brings Settings to the front.
   - `Dialogs/` - `HarborDialog` (shared themed modal window: restores foreground to the previous app, `Esc`/`Enter` handling), `AboutDialog` ("About This PC") and `ConfirmDialog` (destructive confirmations, Cancel by default).
-  - `DockWindow` - transparent, borderless, topmost, no-activate layered tool window positioned inside `SystemParameters.WorkArea`; a custom panel (`DockStrip`) arranges icon elements each frame while magnifying. A `WM_NCHITTEST` hook returns `HTTRANSPARENT` outside the pill so transparent pixels pass clicks through.
-  - `LaunchpadWindow` - a full work-area topmost overlay. Tiles are drawn by a lightweight `FrameworkElement` (`LaunchpadTile`) in a `UniformGrid`; selection lives on the window, so the search box keeps keyboard focus while the window-level `PreviewKeyDown` handles arrows, paging, `Enter` and `Esc`.
+  - `DockWindow` + `DockBackplateWindow` - the Dock is a transparent, borderless, topmost, no-activate layered tool window anchored to the work-area bottom; a custom panel (`DockStrip`) arranges icon elements each frame while magnifying, the window draws the themed border and soft shadow ring, and `DockBackplateWindow` supplies the pill-sized acrylic glass underneath (click-through, rounded region, synced every layout frame and re-ordered directly below the Dock when shown). A `WM_NCHITTEST` hook returns `HTTRANSPARENT` outside the pill and icons so transparent pixels pass clicks through.
+  - `LaunchpadWindow` - a full work-area topmost overlay. Tiles are drawn by a lightweight `FrameworkElement` (`LaunchpadTile`) in a `UniformGrid`; selection lives on the window, so the search box keeps keyboard focus while the window-level `PreviewKeyDown` handles arrows, paging, `Enter` and `Esc`. Typography uses the same embedded Inter face as the bar and popups.
   - `WindowTrackerService` polls top-level windows (`EnumWindows` + DWM cloaking checks) every 750 ms and after actions. It also hands foreground back to the topmost real app window if closing the active window left Windows activating Harbor's own no-activate dock or top bar, and includes window titles in its change signature so dock menus follow document/tab changes.
   - `AutoStartService` reads/writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Harbor` (per-user, never elevated). `SettingsStore` loads/saves `settings.json`. `TrayIconService` uses WinForms `NotifyIcon` for the notification-area icon and a WPF `ContextMenu` styled like the dock for its menu.
   - `Assets/Fonts/` - embedded Inter Regular / Medium / SemiBold (SIL Open Font License 1.1). `Themes/MenuBarIcons.xaml` - the monochrome bar icons and the Apple logo silhouette.
@@ -233,7 +271,12 @@ Values are clamped to sane ranges when the file is loaded. Pins created by the d
 
 ## Known limitations
 
-- Only the primary monitor is used; window detection/grouping, fullscreen hiding, the menu bar, the traffic-light overlay and Launchpad are all primary-monitor oriented.
+- Only the primary monitor is used; window detection/grouping, fullscreen hiding, the menu bar, the traffic-light overlay, Launchpad and the taskbar/desktop-icon management are all primary-monitor oriented.
+- Native taskbar auto-hide is real Windows auto-hide, so Windows still slides the taskbar up when the pointer touches the bottom edge or on `Win+T`. While it is temporarily revealed it can cover the bottom few pixels of the Dock, and the tray overflow flyout still belongs to that taskbar. **Exit Harbor** or turning off **Auto-hide Windows Taskbar** restores the saved original setup.
+- The taskbar backup records the setup at Harbor's first run. If you later change the taskbar's own position/auto-hide in Windows Settings while Harbor is running, the tray toggle still uses Harbor's settings and exit restores the saved backup.
+- Acrylic blur depends on Windows "Transparency effects" and on DWM rendering the blur. When transparency is off Harbor paints opaque themed surfaces instead; in some virtual machines/remote sessions Windows itself renders acrylic flat (its own Start menu included), so the Dock and bar look solid even though the acrylic attribute is applied.
+- Desktop icon tidying relies on Explorer's desktop `IFolderView`/`IShellView`. If Explorer's desktop view is unavailable, or the icons cannot all fit on the planned grid, Harbor logs the reason and leaves the layout untouched. Third-party desktop-icon managers or a custom icon spacing can change what Explorer accepts. The tidy keeps the current icon view mode and never touches files or hides icons.
+- The Dock's soft shadow sits inside its own window, so its bottom edge is clipped by the screen edge when the Dock is near the bottom; this is deliberate and matches how a Dock normally hugs the edge.
 - Store/UWP app grouping uses window titles as a heuristic; two frame-hosted apps with identical titles would merge into one dock item.
 - Start-menu catalogue scans classic `.lnk` files only; pure UWP entries (notably Settings, which is built in) do not appear unless a classic shortcut exists.
 - The Launchpad backdrop is a semi-transparent dark scrim, not a live blur of the desktop; `launcher.blurBackdrop` only adjusts its opacity.

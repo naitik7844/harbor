@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using Harbor.App.MenuBar;
 
 namespace Harbor.App.Controls;
 
@@ -18,7 +19,7 @@ internal sealed class LaunchpadTile : FrameworkElement
     private static readonly Brush SelectedBorder = Frozen(Color.FromArgb((byte)0x55, 255, 255, 255));
     private static readonly Brush LabelBrush = Frozen(Color.FromArgb((byte)0xF2, 244, 248, 255));
     private static readonly Typeface LabelTypeface = new(
-        new FontFamily("Segoe UI Variable Text, Segoe UI"),
+        BarFonts.Ui,
         FontStyles.Normal,
         FontWeights.SemiBold,
         FontStretches.Normal);

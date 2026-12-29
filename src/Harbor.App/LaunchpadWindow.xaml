@@ -53,7 +53,7 @@
                     <TextBlock x:Name="SearchPlaceholder"
                                Text="Search apps"
                                Foreground="#80FFFFFF"
-                               FontFamily="Segoe UI Variable Text, Segoe UI"
+                               FontFamily="{DynamicResource HarborFont}"
                                FontSize="16"
                                VerticalAlignment="Center"
                                IsHitTestVisible="False" />
@@ -64,7 +64,7 @@
                              Foreground="#F4F6FA"
                              CaretBrush="#F4F6FA"
                              SelectionBrush="#5B8DEF"
-                             FontFamily="Segoe UI Variable Text, Segoe UI"
+                             FontFamily="{DynamicResource HarborFont}"
                              FontSize="16"
                              VerticalContentAlignment="Center"
                              TextChanged="OnSearchTextChanged" />
@@ -89,7 +89,7 @@
                    HorizontalAlignment="Center"
                    VerticalAlignment="Center"
                    Foreground="#B8FFFFFF"
-                   FontFamily="Segoe UI Variable Text, Segoe UI"
+                   FontFamily="{DynamicResource HarborFont}"
                    FontSize="18"
                    IsHitTestVisible="False" />
 

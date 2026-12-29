@@ -67,6 +67,9 @@ public sealed class ThemeService : IDisposable
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
     private static extern nint SendMessageTimeout(nint hWnd, int msg, nint wParam, string lParam, uint flags, uint timeout, out nint result);
 
+    private static readonly FontFamily UiFont =
+        new("pack://application:,,,/Assets/Fonts/#Inter, Segoe UI Variable Text, Segoe UI");
+
     private readonly HwndSource _source;
     private bool _disposed;
 
@@ -82,6 +85,7 @@ public sealed class ThemeService : IDisposable
         };
         _source = new HwndSource(parameters);
         _source.AddHook(WndProc);
+        ApplyAppResources();
     }
 
     public ThemePalette Palette { get; private set; }
@@ -173,7 +177,30 @@ public sealed class ThemeService : IDisposable
         }
 
         Palette = next;
+        ApplyAppResources();
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Keeps the application-level styles (tooltips, context menus, Launchpad typography) in step
+    /// with the palette. Those WPF controls are independent popups, so they look the colours up as
+    /// dynamic resources instead of being rebuilt per window.
+    /// </summary>
+    private void ApplyAppResources()
+    {
+        var resources = Application.Current?.Resources;
+        if (resources is null)
+        {
+            return;
+        }
+
+        var palette = Palette;
+        resources["HarborFont"] = UiFont;
+        resources["HarborMenuSurface"] = palette.PopupOpaque;
+        resources["HarborMenuBorder"] = palette.PopupBorder;
+        resources["HarborMenuForeground"] = palette.TextPrimary;
+        resources["HarborMenuHover"] = palette.Hover;
+        resources["HarborMenuSeparator"] = palette.PopupSeparator;
     }
 
     private static bool SameLook(ThemePalette a, ThemePalette b)
