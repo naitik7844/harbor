@@ -2,14 +2,17 @@ using System.ComponentModel;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using Harbor.App.Dialogs;
 using Harbor.App.Interop;
 using Harbor.App.MenuBar;
 using Harbor.App.Services;
 using Harbor.Core;
+using Windows.Devices.Radios;
 
 namespace Harbor.App;
 
@@ -19,10 +22,15 @@ namespace Harbor.App;
 /// battery and date/time on the right. It never activates, so using it keeps the foreground app
 /// focused. The background is real acrylic blur tinted for the current Windows theme.
 /// </summary>
-public partial class TopBarWindow : Window, IDisposable
+public partial class TopBarWindow : Window, IDisposable, IPanelActions
 {
     public const double BarHeight = 30;
     private const int NetworkPollTicks = 5;
+    private const int WifiPanelPollTicks = 3;
+    private const int BluetoothPanelPollTicks = 5;
+    private const int BrightnessPanelPollTicks = 6;
+    private const int ConnectAttemptLimit = 14;
+    private const double PanelCornerRadius = 14;
 
     private readonly AppCatalogService _catalog;
     private readonly WindowTrackerService _tracker;
@@ -34,6 +42,29 @@ public partial class TopBarWindow : Window, IDisposable
     private readonly DispatcherTimer _statusTimer;
     private readonly BarMenuPopup _menuPopup;
     private readonly List<(BarMenu Menu, Button Button)> _menuButtons = [];
+
+    // Right-hand panels: one shared popup whose content is swapped when another icon is clicked.
+    private readonly RadioService _radios;
+    private readonly WifiService _wifi = new();
+    private readonly BrightnessService _brightness = new();
+    private readonly BarPopup _panelPopup;
+    private readonly DispatcherTimer _wifiSettleTimer;
+    private readonly DispatcherTimer _connectTimer;
+    private readonly DispatcherTimer _brightnessDebounce;
+    private SystemPanel? _panelControl;
+    private string? _openPanelId;
+    private IReadOnlyList<BluetoothDeviceInfo> _bluetoothDevices = [];
+    private WifiSnapshot _wifiSnapshot = WifiSnapshot.Empty;
+    private int _brightnessValue = -1;
+    private int _pendingBrightness = -1;
+    private string? _connectingSsid;
+    private string? _wifiNotice;
+    private bool _wifiLoading;
+    private bool _bluetoothLoading;
+    private bool _brightnessLoading;
+    private bool _radiosReady;
+    private int _panelTicks;
+    private int _connectAttempts;
 
     private TopBarState _state = new();
     private SystemStatusSnapshot _appliedStatus = new();
@@ -63,6 +94,17 @@ public partial class TopBarWindow : Window, IDisposable
         InitializeComponent();
         _menuPopup = new BarMenuPopup(_theme);
         _menuPopup.Dismissed += OnMenuPopupDismissed;
+        _panelPopup = new BarPopup(_theme);
+        _panelPopup.Dismissed += OnPanelPopupDismissed;
+        _panelPopup.PressExempt = IsBarButtonPress;
+        _radios = new RadioService(Dispatcher);
+        _radios.Changed += OnRadiosChanged;
+        _wifiSettleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(1800) };
+        _wifiSettleTimer.Tick += OnWifiSettleTick;
+        _connectTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(700) };
+        _connectTimer.Tick += OnConnectTick;
+        _brightnessDebounce = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(70) };
+        _brightnessDebounce.Tick += OnBrightnessDebounceTick;
         ApplyTheme();
 
         _theme.Changed += OnThemeChanged;
@@ -85,6 +127,11 @@ public partial class TopBarWindow : Window, IDisposable
         _statusTimer.Tick += (_, _) => OnStatusTick();
         RefreshSystemStatus(readNetwork: true);
         _statusTimer.Start();
+
+        // Warm up the radio and brightness readers in the background so the first Control Center
+        // opens already knowing the state.
+        _ = InitializeRadiosAsync();
+        LoadBrightness();
     }
 
     /// <summary>
@@ -151,6 +198,7 @@ public partial class TopBarWindow : Window, IDisposable
             if (target == Visibility.Hidden)
             {
                 CloseMenu();
+                ClosePanels();
             }
 
             Visibility = target;
@@ -167,9 +215,16 @@ public partial class TopBarWindow : Window, IDisposable
         _disposed = true;
         _clockTimer.Stop();
         _statusTimer.Stop();
+        _wifiSettleTimer.Stop();
+        _connectTimer.Stop();
+        _brightnessDebounce.Stop();
         _systemStatus.Dispose();
         _menuPopup.Dismissed -= OnMenuPopupDismissed;
         _menuPopup.Dispose();
+        _panelPopup.Dismissed -= OnPanelPopupDismissed;
+        _panelPopup.Dispose();
+        _radios.Changed -= OnRadiosChanged;
+        _radios.Dispose();
         _theme.Changed -= OnThemeChanged;
         _tracker.Changed -= OnTrackerChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
@@ -201,6 +256,8 @@ public partial class TopBarWindow : Window, IDisposable
 
         ApplyTheme();
         RefreshSystemStatus(readNetwork: false);
+        _panelControl?.ApplyTheme(_theme.Palette);
+        RefreshPanels();
     }
 
     private void ApplyTheme()
@@ -306,6 +363,7 @@ public partial class TopBarWindow : Window, IDisposable
         }
 
         RefreshSystemStatus(readNetwork: _statusTicks % NetworkPollTicks == 0);
+        OnPanelTick();
     }
 
     private void RefreshSystemStatus(bool readNetwork)
@@ -332,13 +390,7 @@ public partial class TopBarWindow : Window, IDisposable
 
         if (first || status.Network != previous.Network)
         {
-            WifiSlash.Visibility = status.Network == NetworkKind.None ? Visibility.Visible : Visibility.Collapsed;
-            WifiButton.ToolTip = status.Network switch
-            {
-                NetworkKind.Wifi => "Wi-Fi connected",
-                NetworkKind.Ethernet => "Ethernet connected",
-                _ => "Not connected",
-            };
+            UpdateConnectivityIndicators();
         }
 
         if (first || status.HasAudio != previous.HasAudio || status.VolumePercent != previous.VolumePercent || status.Muted != previous.Muted)
@@ -373,6 +425,7 @@ public partial class TopBarWindow : Window, IDisposable
 
         _appliedStatus = status;
         _statusApplied = true;
+        RefreshPanels();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -443,6 +496,7 @@ public partial class TopBarWindow : Window, IDisposable
 
         _menuKey = key;
         CloseMenu();
+        ClosePanels();
         _menus = hwnd == nint.Zero ? [] : BuildMenus(hwnd, appName);
         BuildMenuButtons();
     }
@@ -544,6 +598,7 @@ public partial class TopBarWindow : Window, IDisposable
             return;
         }
 
+        ClosePanels();
         _openMenuId = id;
         SetOpenButton(id);
         _menuPopup.Open(items, anchor, PopupAlign.Left, offsetX: 0, offsetY: 0, minWidth: 212);
@@ -618,19 +673,16 @@ public partial class TopBarWindow : Window, IDisposable
     }
 
     private void OnControlCenterClick(object sender, RoutedEventArgs e)
-        => ShellLauncher.Launch("ms-settings:", null, null);
+        => TogglePanel(PanelIds.ControlCenter, ControlCenterButton);
 
     private void OnWifiClick(object sender, RoutedEventArgs e)
-        => ShellLauncher.Launch("ms-availablenetworks:", null, null);
+        => TogglePanel(PanelIds.Wifi, WifiButton);
 
-    private async void OnBluetoothClick(object sender, RoutedEventArgs e)
-        => await LaunchSettings("ms-settings:bluetooth");
+    private void OnBluetoothClick(object sender, RoutedEventArgs e)
+        => TogglePanel(PanelIds.Bluetooth, BluetoothButton);
 
     private void OnVolumeClick(object sender, RoutedEventArgs e)
-    {
-        _systemStatus.ToggleMute();
-        RefreshSystemStatus(readNetwork: false);
-    }
+        => TogglePanel(PanelIds.Volume, VolumeButton);
 
     private void OnVolumeWheel(object sender, MouseWheelEventArgs e)
     {
@@ -643,8 +695,614 @@ public partial class TopBarWindow : Window, IDisposable
         e.Handled = true;
     }
 
-    private async void OnBatteryClick(object sender, RoutedEventArgs e)
-        => await LaunchSettings("ms-settings:powersleep");
+    private void OnBatteryClick(object sender, RoutedEventArgs e)
+        => TogglePanel(PanelIds.Battery, BatteryButton);
+
+    /// <summary>Updates the Wi-Fi and Bluetooth bar icons from the network state and radios.</summary>
+    private void UpdateConnectivityIndicators()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var wifiOff = _radios.WifiState is RadioState.Off or RadioState.Disabled;
+        WifiSlash.Visibility = wifiOff || _appliedStatus.Network == NetworkKind.None
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        WifiButton.Opacity = wifiOff ? 0.55 : 1;
+        WifiButton.ToolTip = wifiOff
+            ? "Wi-Fi is off - click to open Wi-Fi"
+            : _appliedStatus.Network switch
+            {
+                NetworkKind.Wifi => "Wi-Fi connected - click to open Wi-Fi",
+                NetworkKind.Ethernet => "Ethernet connected - click to open Wi-Fi",
+                _ => "Not connected - click to open Wi-Fi",
+            };
+
+        var bluetoothOff = _radios.BluetoothState is RadioState.Off or RadioState.Disabled;
+        BluetoothSlash.Visibility = bluetoothOff ? Visibility.Visible : Visibility.Collapsed;
+        BluetoothButton.Opacity = bluetoothOff ? 0.55 : 1;
+        BluetoothButton.ToolTip = bluetoothOff
+            ? "Bluetooth is off - click to open Bluetooth"
+            : "Bluetooth is on - click to open Bluetooth";
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Right-hand panels (Control Center, Wi-Fi, Bluetooth, Sound, Battery).
+    // ---------------------------------------------------------------------------------------
+
+    private async Task InitializeRadiosAsync()
+    {
+        var ready = await _radios.EnsureReadyAsync();
+        if (_disposed)
+        {
+            return;
+        }
+
+        _radiosReady = ready;
+        UpdateConnectivityIndicators();
+        RefreshPanels();
+    }
+
+    private void OnRadiosChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnRadiosChanged);
+            return;
+        }
+
+        UpdateConnectivityIndicators();
+
+        if (_openPanelId is PanelIds.Wifi or PanelIds.ControlCenter)
+        {
+            if (_radios.WifiState == RadioState.On)
+            {
+                LoadWifiState(scan: _openPanelId == PanelIds.Wifi);
+            }
+            else
+            {
+                _connectingSsid = null;
+                _wifiNotice = null;
+                _connectAttempts = 0;
+                _connectTimer.Stop();
+            }
+        }
+
+        if (_openPanelId is PanelIds.Bluetooth or PanelIds.ControlCenter && _radios.BluetoothState == RadioState.On)
+        {
+            LoadBluetoothDevices();
+        }
+
+        RefreshPanels();
+    }
+
+    private void TogglePanel(string id, Button anchor)
+    {
+        if (_openPanelId == id && _panelPopup.IsOpen)
+        {
+            ClosePanels();
+            return;
+        }
+
+        ShowPanel(id, anchor);
+    }
+
+    /// <summary>
+    /// True when a screen-pixel point lies on one of the bar's own buttons. Panels use this as a
+    /// press exemption so that clicking another right-hand icon switches the open panel (through
+    /// that button's Click handler) instead of dismissing the popup before the click arrives.
+    /// </summary>
+    private bool IsBarButtonPress(Point screenPixels)
+    {
+        if (!Bar.IsLoaded || !Bar.IsVisible)
+        {
+            return false;
+        }
+
+        var local = Bar.PointFromScreen(screenPixels);
+        if (local.X < 0 || local.Y < 0 || local.X > Bar.ActualWidth || local.Y > Bar.ActualHeight)
+        {
+            return false;
+        }
+
+        for (var hit = Bar.InputHitTest(local) as DependencyObject; hit is not null;)
+        {
+            if (hit is ButtonBase)
+            {
+                return true;
+            }
+
+            hit = hit is Visual ? VisualTreeHelper.GetParent(hit) : LogicalTreeHelper.GetParent(hit);
+        }
+
+        return false;
+    }
+
+    private static Button? FindPanelButton(string id, Button controlCenter, Button wifi, Button bluetooth, Button volume, Button battery)
+        => id switch
+        {
+            PanelIds.ControlCenter => controlCenter,
+            PanelIds.Wifi => wifi,
+            PanelIds.Bluetooth => bluetooth,
+            PanelIds.Volume => volume,
+            PanelIds.Battery => battery,
+            _ => null,
+        };
+
+    private void ShowPanel(string id, Button anchor)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        CloseMenu();
+
+        // The panel may already be fading out (e.g. a press landed on a different bar button):
+        // keep it on screen while the new content loads so the dismissal cannot complete midway
+        // and clear the state that is being set up below.
+        _panelPopup.Hold();
+
+        SystemPanel panel;
+        if (_openPanelId == id && _panelControl is not null)
+        {
+            panel = _panelControl;
+        }
+        else
+        {
+            panel = id switch
+            {
+                PanelIds.Wifi => new WifiPanel(_theme, this),
+                PanelIds.Bluetooth => new BluetoothPanel(_theme, this),
+                PanelIds.Volume => new VolumePanel(_theme, this),
+                PanelIds.Battery => new BatteryPanel(_theme, this),
+                _ => new ControlCenterPanel(_theme, this),
+            };
+            panel.ApplyTheme(_theme.Palette);
+            _panelControl = panel;
+            _panelPopup.SetContent(panel, PanelCornerRadius);
+        }
+
+        _openPanelId = id;
+        _panelTicks = 0;
+        SetPanelButton(id);
+
+        // Fill the panel with the latest known state before it appears so there is no empty flash;
+        // the background readers refresh it again as soon as they answer.
+        EnsurePanelData(id);
+        panel.Update(BuildPanelState());
+
+        _panelPopup.ShowFor(anchor, PopupAlign.Right, offsetX: 0, offsetY: 1, animate: true);
+    }
+
+    private void ClosePanels()
+    {
+        _openPanelId = null;
+        SetPanelButton(null);
+        if (_panelPopup.IsOpen)
+        {
+            _panelPopup.Dismiss();
+        }
+    }
+
+    private void OnPanelPopupDismissed()
+    {
+        _openPanelId = null;
+        SetPanelButton(null);
+    }
+
+    private void SetPanelButton(string? id)
+    {
+        ControlCenterButton.Tag = id == PanelIds.ControlCenter ? "Open" : null;
+        WifiButton.Tag = id == PanelIds.Wifi ? "Open" : null;
+        BluetoothButton.Tag = id == PanelIds.Bluetooth ? "Open" : null;
+        VolumeButton.Tag = id == PanelIds.Volume ? "Open" : null;
+        BatteryButton.Tag = id == PanelIds.Battery ? "Open" : null;
+    }
+
+    private void EnsurePanelData(string id)
+    {
+        if (!_radiosReady)
+        {
+            _ = InitializeRadiosAsync();
+        }
+
+        switch (id)
+        {
+            case PanelIds.ControlCenter:
+                LoadWifiState(scan: false);
+                LoadBluetoothDevices();
+                if (_brightnessValue < 0)
+                {
+                    LoadBrightness();
+                }
+
+                break;
+            case PanelIds.Wifi:
+                LoadWifiState(scan: true);
+                break;
+            case PanelIds.Bluetooth:
+                LoadBluetoothDevices();
+                break;
+        }
+    }
+
+    /// <summary>Periodic re-reads while a panel stays open (each second, staggered per data source).</summary>
+    private void OnPanelTick()
+    {
+        if (_openPanelId is null || _disposed)
+        {
+            return;
+        }
+
+        _panelTicks++;
+        if (_openPanelId is PanelIds.Wifi or PanelIds.ControlCenter && _panelTicks % WifiPanelPollTicks == 0)
+        {
+            LoadWifiState(scan: false);
+        }
+
+        if (_openPanelId is PanelIds.Bluetooth or PanelIds.ControlCenter && _panelTicks % BluetoothPanelPollTicks == 0)
+        {
+            LoadBluetoothDevices();
+        }
+
+        if (_openPanelId == PanelIds.ControlCenter && _panelTicks % BrightnessPanelPollTicks == 0)
+        {
+            LoadBrightness();
+        }
+    }
+
+    private PanelState BuildPanelState() => new()
+    {
+        Status = _appliedStatus,
+        Theme = _theme.Palette.Theme,
+        WifiRadio = _radios.WifiState,
+        BluetoothRadio = _radios.BluetoothState,
+        RadiosAvailable = _radios.IsAvailable,
+        Wifi = _wifiSnapshot,
+        BluetoothDevices = _bluetoothDevices,
+        Brightness = _brightnessValue,
+        ConnectingSsid = _connectingSsid,
+        WifiNotice = _wifiNotice,
+    };
+
+    private void RefreshPanels()
+    {
+        if (_disposed || _panelControl is null)
+        {
+            return;
+        }
+
+        _panelControl.Update(BuildPanelState());
+        _panelPopup.Refit();
+    }
+
+    private async void LoadWifiState(bool scan)
+    {
+        if (_wifiLoading || _radios.WifiState is RadioState.Off or RadioState.Disabled)
+        {
+            return;
+        }
+
+        _wifiLoading = true;
+        try
+        {
+            if (scan)
+            {
+                _wifi.RequestScan();
+                StartWifiSettleTimer();
+            }
+
+            var snapshot = await Task.Run(_wifi.Read);
+            if (_disposed)
+            {
+                return;
+            }
+
+            _wifiSnapshot = snapshot;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not refresh Wi-Fi networks", ex);
+        }
+        finally
+        {
+            _wifiLoading = false;
+        }
+
+        if (!_disposed)
+        {
+            RefreshPanels();
+        }
+    }
+
+    private void StartWifiSettleTimer()
+    {
+        _wifiSettleTimer.Stop();
+        _wifiSettleTimer.Start();
+    }
+
+    private void OnWifiSettleTick(object? sender, EventArgs e)
+    {
+        _wifiSettleTimer.Stop();
+        if (_disposed)
+        {
+            return;
+        }
+
+        // A scan takes a moment to return results; read the list once more when it has settled.
+        if (_openPanelId is PanelIds.Wifi or PanelIds.ControlCenter && _radios.WifiState == RadioState.On)
+        {
+            LoadWifiState(scan: false);
+        }
+    }
+
+    private async void LoadBluetoothDevices()
+    {
+        if (_bluetoothLoading || _radios.BluetoothState is RadioState.Off or RadioState.Disabled)
+        {
+            return;
+        }
+
+        _bluetoothLoading = true;
+        try
+        {
+            var devices = await BluetoothService.GetPairedDevicesAsync();
+            if (_disposed)
+            {
+                return;
+            }
+
+            _bluetoothDevices = devices;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not refresh Bluetooth devices", ex);
+        }
+        finally
+        {
+            _bluetoothLoading = false;
+        }
+
+        if (!_disposed)
+        {
+            RefreshPanels();
+        }
+    }
+
+    private async void LoadBrightness()
+    {
+        if (_brightnessLoading)
+        {
+            return;
+        }
+
+        _brightnessLoading = true;
+        try
+        {
+            var value = await Task.Run(_brightness.Read);
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (value >= 0)
+            {
+                _brightnessValue = value;
+            }
+        }
+        catch (Exception)
+        {
+            // No adjustable display.
+        }
+        finally
+        {
+            _brightnessLoading = false;
+        }
+
+        if (!_disposed && _openPanelId == PanelIds.ControlCenter)
+        {
+            RefreshPanels();
+        }
+    }
+
+    private void OnConnectTick(object? sender, EventArgs e)
+    {
+        if (_disposed || _connectingSsid is null)
+        {
+            _connectTimer.Stop();
+            return;
+        }
+
+        _connectAttempts++;
+        if (_radios.WifiState != RadioState.On || _connectAttempts > ConnectAttemptLimit)
+        {
+            _wifiNotice = $"Couldn't connect to {_connectingSsid}";
+            _connectingSsid = null;
+            _connectAttempts = 0;
+            _connectTimer.Stop();
+            RefreshPanels();
+            return;
+        }
+
+        _ = CheckConnectAsync();
+    }
+
+    private async Task CheckConnectAsync()
+    {
+        var target = _connectingSsid;
+        if (target is null || _wifiLoading)
+        {
+            return;
+        }
+
+        try
+        {
+            var snapshot = await Task.Run(_wifi.Read);
+            if (_disposed || !string.Equals(_connectingSsid, target, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _wifiSnapshot = snapshot;
+            if (snapshot.Connected && string.Equals(snapshot.Ssid, target, StringComparison.Ordinal))
+            {
+                _connectingSsid = null;
+                _connectAttempts = 0;
+                _connectTimer.Stop();
+            }
+
+            RefreshPanels();
+        }
+        catch (Exception)
+        {
+            // Keep polling until the attempt limit.
+        }
+    }
+
+    private async void OnBrightnessDebounceTick(object? sender, EventArgs e)
+    {
+        _brightnessDebounce.Stop();
+        var value = _pendingBrightness;
+        _pendingBrightness = -1;
+        if (_disposed || value < 0)
+        {
+            return;
+        }
+
+        try
+        {
+            var ok = await Task.Run(() => _brightness.Set(value));
+            if (!ok)
+            {
+                Log.Warn("The display brightness change was not applied");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not change display brightness", ex);
+        }
+    }
+
+    // IPanelActions: the callbacks the right-hand panels use.
+
+    async void IPanelActions.ToggleRadio(RadioKind kind, bool on)
+    {
+        if (kind == RadioKind.WiFi)
+        {
+            _wifiNotice = null;
+        }
+
+        var ok = await _radios.SetStateAsync(kind, on);
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!ok)
+        {
+            Log.Warn($"Windows did not allow switching {kind} {(on ? "on" : "off")}");
+        }
+
+        _radios.RefreshStates();
+        UpdateConnectivityIndicators();
+        RefreshPanels();
+    }
+
+    void IPanelActions.OpenPanel(string panelId)
+    {
+        var button = FindPanelButton(panelId, ControlCenterButton, WifiButton, BluetoothButton, VolumeButton, BatteryButton);
+        if (button is not null)
+        {
+            ShowPanel(panelId, button);
+        }
+    }
+
+    void IPanelActions.ConnectWifi(WifiNetworkInfo network)
+    {
+        _wifiNotice = null;
+        if (!network.HasProfile || string.IsNullOrWhiteSpace(network.ProfileName))
+        {
+            // Joining a new network needs the Windows flyout to ask for the password / accept terms.
+            ClosePanels();
+            ShellLauncher.Launch("ms-availablenetworks:", null, null);
+            return;
+        }
+
+        if (network.Connected)
+        {
+            return;
+        }
+
+        if (!_wifi.Connect(network.ProfileName))
+        {
+            _wifiNotice = $"Couldn't connect to {network.Ssid}";
+            _connectingSsid = null;
+            RefreshPanels();
+            return;
+        }
+
+        _connectingSsid = network.Ssid;
+        _connectAttempts = 0;
+        _connectTimer.Stop();
+        _connectTimer.Start();
+        RefreshPanels();
+    }
+
+    void IPanelActions.OpenNetworkFlyout()
+    {
+        ClosePanels();
+        ShellLauncher.Launch("ms-availablenetworks:", null, null);
+    }
+
+    void IPanelActions.OpenUri(string uri)
+    {
+        ClosePanels();
+        if (uri.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = LaunchSettings(uri);
+        }
+        else
+        {
+            ShellLauncher.Launch(uri, null, null);
+        }
+    }
+
+    void IPanelActions.SetVolume(int percent)
+    {
+        _systemStatus.SetVolume(percent);
+        RefreshSystemStatus(readNetwork: false);
+    }
+
+    void IPanelActions.ToggleMute()
+    {
+        _systemStatus.ToggleMute();
+        RefreshSystemStatus(readNetwork: false);
+    }
+
+    void IPanelActions.SetBrightness(int percent)
+    {
+        percent = Math.Clamp(percent, 0, 100);
+        _brightnessValue = percent;
+        _pendingBrightness = percent;
+        _brightnessDebounce.Stop();
+        _brightnessDebounce.Start();
+    }
+
+    void IPanelActions.ToggleAppearance()
+    {
+        if (!_theme.ToggleAppearance())
+        {
+            Log.Warn("Could not change the Windows app theme");
+        }
+    }
 
     /// <summary>Open Task Manager and bring it forward (it would otherwise open behind the active app).</summary>
     private async Task OpenTaskManager()

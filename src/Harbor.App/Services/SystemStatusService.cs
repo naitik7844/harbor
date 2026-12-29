@@ -31,7 +31,7 @@ public sealed class SystemStatusService : IDisposable
         }
 
         var hasAudio = _audio.TryRead(out var volume, out var muted);
-        ReadPower(out var hasBattery, out var batteryPercent, out var charging, out var onAcPower);
+        ReadPower(out var hasBattery, out var batteryPercent, out var charging, out var onAcPower, out var lifeSeconds);
 
         return new SystemStatusSnapshot
         {
@@ -44,6 +44,7 @@ public sealed class SystemStatusService : IDisposable
             BatteryPercent = batteryPercent,
             Charging = charging,
             OnAcPower = onAcPower,
+            BatteryLifeSeconds = lifeSeconds,
         };
     }
 
@@ -92,6 +93,9 @@ public sealed class SystemStatusService : IDisposable
     public bool ToggleMute() => _audio.ToggleMute();
 
     public bool StepVolume(bool up) => _audio.Step(up);
+
+    /// <summary>Sets the master volume (0-100); raising it also unmutes.</summary>
+    public bool SetVolume(int percent) => _audio.SetVolume(percent);
 
     public void Dispose() => _audio.Dispose();
 
@@ -196,12 +200,13 @@ public sealed class SystemStatusService : IDisposable
         }
     }
 
-    private static void ReadPower(out bool hasBattery, out int percent, out bool charging, out bool onAcPower)
+    private static void ReadPower(out bool hasBattery, out int percent, out bool charging, out bool onAcPower, out int lifeSeconds)
     {
         hasBattery = false;
         percent = -1;
         charging = false;
         onAcPower = false;
+        lifeSeconds = -1;
 
         if (!SystemNative.GetSystemPowerStatus(out var status))
         {
@@ -212,5 +217,11 @@ public sealed class SystemStatusService : IDisposable
         hasBattery = (status.BatteryFlag & 128) == 0;
         charging = (status.BatteryFlag & 8) != 0;
         percent = status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : -1;
+
+        // BatteryLifeTime is only meaningful while running on battery (UINT_MAX means unknown).
+        if (hasBattery && !onAcPower && status.BatteryLifeTime != uint.MaxValue && status.BatteryLifeTime <= int.MaxValue)
+        {
+            lifeSeconds = (int)status.BatteryLifeTime;
+        }
     }
 }

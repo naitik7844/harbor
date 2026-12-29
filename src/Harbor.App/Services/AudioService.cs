@@ -65,6 +65,58 @@ internal sealed class AudioService : IDisposable
         }
     }
 
+    public bool SetVolume(int percent)
+    {
+        var volume = EnsureVolume();
+        if (volume is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var level = SystemStatus.ClampPercent(percent) / 100f;
+            var context = Guid.Empty;
+            if (volume.SetMasterVolumeLevelScalar(level, ref context) != 0)
+            {
+                return false;
+            }
+
+            // Turning the volume up from the slider is an explicit request to hear sound again.
+            if (percent > 0 && volume.GetMute(out var muted) == 0 && muted)
+            {
+                volume.SetMute(false, ref context);
+            }
+
+            return true;
+        }
+        catch (Exception)
+        {
+            ResetVolume();
+            return false;
+        }
+    }
+
+    public bool SetMuted(bool muted)
+    {
+        var volume = EnsureVolume();
+        if (volume is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var context = Guid.Empty;
+            return volume.SetMute(muted, ref context) == 0;
+        }
+        catch (Exception)
+        {
+            ResetVolume();
+            return false;
+        }
+    }
+
     public bool Step(bool up)
     {
         var volume = EnsureVolume();

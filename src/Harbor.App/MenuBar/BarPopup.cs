@@ -45,6 +45,10 @@ public sealed class BarPopup : Window, IDisposable
     private nint _hwnd;
     private FrameworkElement? _anchor;
     private Rect _anchorDip;
+    private PopupAlign _align;
+    private double _offsetX;
+    private double _offsetY = 1;
+    private bool _beside;
     private bool _shown;
     private bool _closing;
     private bool _mouseWasDown;
@@ -101,6 +105,14 @@ public sealed class BarPopup : Window, IDisposable
     /// <summary>Ignore presses on the anchor visual (the bar button that toggles this popup).</summary>
     public bool ExemptAnchor { get; set; } = true;
 
+    /// <summary>
+    /// Optional extra exemption for outside presses, called with the cursor position in screen
+    /// pixels. While a popup belongs to a cluster of buttons (the bar's right-hand icons), presses
+    /// on any of those buttons must reach their own Click handlers instead of dismissing the
+    /// popup first - otherwise switching panels would race the fade-out.
+    /// </summary>
+    public Func<Point, bool>? PressExempt { get; set; }
+
     public void SetContent(FrameworkElement content, double cornerRadius = 10)
     {
         _frame.CornerRadius = new CornerRadius(cornerRadius);
@@ -119,18 +131,48 @@ public sealed class BarPopup : Window, IDisposable
 
         _anchor = anchorVisual;
         _anchorDip = anchorRectDip ?? ScreenRectDip(anchorVisual);
+        _align = align;
+        _offsetX = offsetX;
+        _offsetY = offsetY;
+        _beside = false;
         ExemptAnchor = true;
         MeasureCard();
-        var cardWidth = Width;
-        var cardLeft = align switch
-        {
-            PopupAlign.Left => _anchorDip.Left + offsetX,
-            PopupAlign.Right => _anchorDip.Right - offsetX - cardWidth,
-            _ => _anchorDip.Left + (_anchorDip.Width / 2) - (cardWidth / 2),
-        };
-        PlaceCard(cardLeft, _anchorDip.Bottom + offsetY);
+        PlaceCard(AlignedLeft(), _anchorDip.Bottom + offsetY);
         Present(animate);
     }
+
+    /// <summary>
+    /// Re-measures the content while the popup is open and, if its natural size changed (a list
+    /// grew or collapsed), resizes and re-anchors the card without re-animating.
+    /// </summary>
+    public void Refit()
+    {
+        if (_disposed || !_shown || _closing || _beside || _anchor is null)
+        {
+            return;
+        }
+
+        _frame.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var desired = _frame.DesiredSize;
+        var width = Math.Max(60, Math.Ceiling(desired.Width));
+        var height = Math.Max(36, Math.Ceiling(desired.Height));
+        if (Math.Abs(width - Width) < 0.5 && Math.Abs(height - Height) < 0.5)
+        {
+            return;
+        }
+
+        Width = width;
+        Height = height;
+        ApplyRegion();
+        PlaceCard(AlignedLeft(), _anchorDip.Bottom + _offsetY);
+    }
+
+    private double AlignedLeft() => _align switch
+    {
+        PopupAlign.Left => _anchorDip.Left + _offsetX,
+        PopupAlign.Right => _anchorDip.Right - _offsetX - Width,
+        _ => _anchorDip.Left + (_anchorDip.Width / 2) - (Width / 2),
+    };
 
     /// <summary>Show a submenu beside the row that opened it.</summary>
     public void ShowBeside(FrameworkElement rowVisual, double overlap = 4, double topInset = 5, bool animate = true)
@@ -142,10 +184,33 @@ public sealed class BarPopup : Window, IDisposable
 
         _anchor = rowVisual;
         _anchorDip = ScreenRectDip(rowVisual);
+        _beside = true;
         ExemptAnchor = false;
         MeasureCard();
         PlaceCard(_anchorDip.Right - overlap, _anchorDip.Top - topInset);
         Present(animate);
+    }
+
+    /// <summary>
+    /// Stop an in-flight fade-out without hiding the popup, so content can be swapped in place
+    /// (e.g. switching from one panel to another) without the old dismissal completing midway.
+    /// </summary>
+    public void Hold()
+    {
+        if (_disposed || !_shown || !_closing)
+        {
+            return;
+        }
+
+        _closing = false;
+        BeginAnimation(OpacityProperty, null);
+        _translate.BeginAnimation(TranslateTransform.YProperty, null);
+        _shadow.BeginAnimation(OpacityProperty, null);
+        _shadow.Translate.BeginAnimation(TranslateTransform.YProperty, null);
+        Opacity = 1;
+        _translate.Y = 0;
+        _shadow.Opacity = 1;
+        _shadow.Translate.Y = 0;
     }
 
     /// <summary>Fade out, hide and raise <see cref="Dismissed"/>.</summary>
@@ -463,6 +528,11 @@ public sealed class BarPopup : Window, IDisposable
             {
                 return false;
             }
+        }
+
+        if (PressExempt is { } exempt && exempt(new Point(pt.X, pt.Y)))
+        {
+            return false;
         }
 
         return true;

@@ -56,6 +56,11 @@ public sealed class ThemeService : IDisposable
     private const int WmSettingChange = 0x001A;
     private const int WmThemeChanged = 0x031A;
     private const int WmDwmColorizationColorChanged = 0x0320;
+    private const int HwndBroadcast = 0xFFFF;
+    private const uint SmtoAbortIfHung = 0x0002;
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    private static extern nint SendMessageTimeout(nint hWnd, int msg, nint wParam, string lParam, uint flags, uint timeout, out nint result);
 
     private readonly HwndSource _source;
     private bool _disposed;
@@ -77,6 +82,40 @@ public sealed class ThemeService : IDisposable
     public ThemePalette Palette { get; private set; }
 
     public event Action? Changed;
+
+    /// <summary>
+    /// Switches Windows between light and dark mode for apps and the shell (the same two values
+    /// Settings writes) and tells every window to reload its colours. Returns false if the
+    /// preference could not be written.
+    /// </summary>
+    public bool ToggleAppearance()
+    {
+        var light = Palette.Theme == AppTheme.Dark;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                writable: true);
+            if (key is null)
+            {
+                return false;
+            }
+
+            key.SetValue("AppsUseLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
+            key.SetValue("SystemUsesLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+
+        SendMessageTimeout((nint)HwndBroadcast, WmSettingChange, nint.Zero, "ImmersiveColorSet", SmtoAbortIfHung, 1000, out _);
+
+        // The broadcast reaches our watcher too, but reload here as well so the palette is current
+        // even if the message was filtered or arrived before the registry write settled.
+        Reload();
+        return true;
+    }
 
     public void Dispose()
     {

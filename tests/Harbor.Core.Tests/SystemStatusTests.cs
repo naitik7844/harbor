@@ -114,15 +114,27 @@ public class SystemStatusTests
     {
         Assert.Equal("Input language: ENG IN - click to switch", SystemStatus.DescribeInputLanguage("ENG IN", true));
         Assert.Equal("Input language: ENG IN", SystemStatus.DescribeInputLanguage("ENG IN", false));
-        Assert.Equal("Wi-Fi connected - click for networks", SystemStatus.DescribeNetwork(NetworkKind.Wifi));
-        Assert.Equal("Ethernet connected - click for networks", SystemStatus.DescribeNetwork(NetworkKind.Ethernet));
-        Assert.Equal("Not connected - click for networks", SystemStatus.DescribeNetwork(NetworkKind.None));
-        Assert.Equal("Volume 40% - click to mute, scroll to adjust", SystemStatus.DescribeVolume(40, false));
-        Assert.Equal("Muted - click to unmute, scroll to adjust", SystemStatus.DescribeVolume(40, true));
-        Assert.Equal("Battery 87% - charging - click for power settings", SystemStatus.DescribeBattery(87, true, true, true));
-        Assert.Equal("Battery 87% - on battery - click for power settings", SystemStatus.DescribeBattery(87, false, false, true));
-        Assert.Equal("Battery 100% - plugged in - click for power settings", SystemStatus.DescribeBattery(100, false, true, true));
-        Assert.Equal("Battery level unknown - on battery - click for power settings", SystemStatus.DescribeBattery(-1, false, false, true));
+        Assert.Equal("Wi-Fi connected - click for Wi-Fi", SystemStatus.DescribeNetwork(NetworkKind.Wifi));
+        Assert.Equal("Ethernet connected - click for Wi-Fi", SystemStatus.DescribeNetwork(NetworkKind.Ethernet));
+        Assert.Equal("Not connected - click for Wi-Fi", SystemStatus.DescribeNetwork(NetworkKind.None));
+        Assert.Equal("Volume 40% - click for volume, scroll to adjust", SystemStatus.DescribeVolume(40, false));
+        Assert.Equal("Muted - click for volume, scroll to adjust", SystemStatus.DescribeVolume(40, true));
+        Assert.Equal("Battery 87% - charging - click for battery details", SystemStatus.DescribeBattery(87, true, true, true));
+        Assert.Equal("Battery 87% - on battery - click for battery details", SystemStatus.DescribeBattery(87, false, false, true));
+        Assert.Equal("Battery 100% - plugged in - click for battery details", SystemStatus.DescribeBattery(100, false, true, true));
+        Assert.Equal("Battery level unknown - on battery - click for battery details", SystemStatus.DescribeBattery(-1, false, false, true));
         Assert.Equal("No battery", SystemStatus.DescribeBattery(-1, false, true, false));
+    }
+
+    [Fact]
+    public void FormatBatteryDuration_formats_estimated_time_left()
+    {
+        Assert.Equal("", SystemStatus.FormatBatteryDuration(-1));
+        Assert.Equal("", SystemStatus.FormatBatteryDuration(0));
+        Assert.Equal("1 min", SystemStatus.FormatBatteryDuration(20));
+        Assert.Equal("45 min", SystemStatus.FormatBatteryDuration(45 * 60));
+        Assert.Equal("59 min", SystemStatus.FormatBatteryDuration((59 * 60) + 40));
+        Assert.Equal("1 h", SystemStatus.FormatBatteryDuration(60 * 60));
+        Assert.Equal("2 h 15 min", SystemStatus.FormatBatteryDuration((2 * 3600) + (15 * 60)));
     }
 }

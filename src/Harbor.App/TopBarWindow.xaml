@@ -182,6 +182,7 @@
                     <Viewbox Width="11.5" Height="19" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
                             <Path x:Name="BluetoothPath" Data="{StaticResource Bluetooth}" Style="{StaticResource BarIconStroke}" StrokeThickness="2.2" />
+                            <Path x:Name="BluetoothSlash" Data="{StaticResource WifiSlash}" Style="{StaticResource BarIconStroke}" StrokeThickness="2" Visibility="Collapsed" />
                         </Canvas>
                     </Viewbox>
                 </Button>

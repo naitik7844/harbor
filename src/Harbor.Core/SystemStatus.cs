@@ -61,6 +61,9 @@ public sealed record SystemStatusSnapshot
     public int BatteryPercent { get; init; } = -1;
     public bool Charging { get; init; }
     public bool OnAcPower { get; init; }
+
+    /// <summary>Estimated seconds of battery life left while on battery, or -1 when unknown.</summary>
+    public int BatteryLifeSeconds { get; init; } = -1;
 }
 
 /// <summary>Pure formatting, bucketing and tooltip text behind the top bar's system indicators.</summary>
@@ -167,19 +170,19 @@ public static class SystemStatus
 
     public static string DescribeNetwork(NetworkKind kind) => kind switch
     {
-        NetworkKind.Wifi => "Wi-Fi connected - click for networks",
-        NetworkKind.Ethernet => "Ethernet connected - click for networks",
-        _ => "Not connected - click for networks",
+        NetworkKind.Wifi => "Wi-Fi connected - click for Wi-Fi",
+        NetworkKind.Ethernet => "Ethernet connected - click for Wi-Fi",
+        _ => "Not connected - click for Wi-Fi",
     };
 
     public static string DescribeVolume(int percent, bool muted)
     {
         if (muted)
         {
-            return "Muted - click to unmute, scroll to adjust";
+            return "Muted - click for volume, scroll to adjust";
         }
 
-        return $"Volume {ClampPercent(percent)}% - click to mute, scroll to adjust";
+        return $"Volume {ClampPercent(percent)}% - click for volume, scroll to adjust";
     }
 
     public static string DescribeBattery(int percent, bool charging, bool onAcPower, bool hasBattery)
@@ -191,6 +194,26 @@ public static class SystemStatus
 
         var level = percent >= 0 ? $"{ClampPercent(percent)}%" : "level unknown";
         var state = charging ? "charging" : onAcPower ? "plugged in" : "on battery";
-        return $"Battery {level} - {state} - click for power settings";
+        return $"Battery {level} - {state} - click for battery details";
+    }
+
+    /// <summary>Formats an estimated battery duration ("2 h 15 min", "45 min") or "" when unknown.</summary>
+    public static string FormatBatteryDuration(int seconds)
+    {
+        if (seconds <= 0)
+        {
+            return "";
+        }
+
+        // Truncate to whole minutes (any remainder rounds down) so "59 min 40 s" stays "59 min".
+        var minutes = Math.Max(1, seconds / 60);
+        var hours = minutes / 60;
+        var rest = minutes % 60;
+        if (hours == 0)
+        {
+            return $"{rest} min";
+        }
+
+        return rest == 0 ? $"{hours} h" : $"{hours} h {rest} min";
     }
 }
