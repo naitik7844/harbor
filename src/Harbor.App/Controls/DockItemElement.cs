@@ -1,0 +1,91 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace Harbor.App.Controls;
+
+/// <summary>Draws one dock icon (at its current magnified size) plus its running indicator.</summary>
+internal sealed class DockItemElement : FrameworkElement
+{
+    private static readonly Brush DotActiveBrush = Frozen(Color.FromArgb(255, 255, 255, 255));
+    private static readonly Brush DotRunningBrush = Frozen(Color.FromArgb(175, 255, 255, 255));
+
+    public ImageSource? Icon { get; set; }
+    public bool IsRunning { get; set; }
+    public bool IsActive { get; set; }
+
+    public event EventHandler? Clicked;
+
+    public DockItemElement()
+    {
+        Cursor = Cursors.Arrow;
+        SnapsToDevicePixels = true;
+        UseLayoutRounding = true;
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+    }
+
+    public void UpdateState(ImageSource? icon, bool running, bool active)
+    {
+        Icon = icon;
+        IsRunning = running;
+        IsActive = active;
+        InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext drawingContext)
+    {
+        base.OnRender(drawingContext);
+
+        // Transparent fill so the whole scaled square (and the dot strip) is hit-testable.
+        drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, ActualWidth, ActualHeight));
+
+        var size = Math.Min(ActualWidth, Math.Max(0, ActualHeight - 12));
+        if (Icon is not null && size > 0)
+        {
+            drawingContext.DrawImage(Icon, new Rect(0, 0, size, size));
+        }
+
+        if (IsRunning)
+        {
+            var radius = 2.3;
+            var center = new Point(ActualWidth / 2.0, ActualHeight - 5.5);
+            drawingContext.DrawEllipse(IsActive ? DotActiveBrush : DotRunningBrush, null, center, radius, radius);
+        }
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+
+        // Capture keeps the release on the icon that received the press even while the dock is
+        // re-arranging itself for magnification. Release outside the icon cancels the click.
+        if (IsMouseCaptured)
+        {
+            ReleaseMouseCapture();
+        }
+
+        var position = e.GetPosition(this);
+        if (new Rect(0, 0, ActualWidth, ActualHeight).Contains(position))
+        {
+            Clicked?.Invoke(this, EventArgs.Empty);
+        }
+
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (CaptureMouse())
+        {
+            e.Handled = true;
+        }
+    }
+
+    private static Brush Frozen(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+}

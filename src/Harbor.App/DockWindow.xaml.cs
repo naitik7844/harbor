@@ -1,0 +1,642 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Harbor.App.Controls;
+using Harbor.App.Interop;
+using Harbor.App.Services;
+using Harbor.Core;
+
+namespace Harbor.App;
+
+public partial class DockWindow : Window, IDisposable
+{
+    // No drop shadow effect: it would give the layered window non-zero alpha outside the pill,
+    // and for a layered window any non-zero alpha is hit-testable. Keeping every painted pixel
+    // inside the pill (plus the icons when magnified) lets Windows pass clicks through cleanly.
+    private const double ShadowSide = 0;
+    private const double ShadowBottom = 0;
+    private const double TopPad = 8;
+    private const double DotZone = 12;
+    private const double BottomPad = 6;
+    private const double TopSpare = 4;
+
+    private readonly SettingsStore _settingsStore;
+    private readonly AppCatalogService _catalog;
+    private readonly WindowTrackerService _tracker;
+    private readonly IconService _icons;
+    private readonly List<DockItem> _items = [];
+
+    private HwndSource? _source;
+    private double[] _currentScales = [];
+    private double[] _targetScales = [];
+    private bool _animating;
+    private bool _disposed;
+
+    public DockWindow(
+        SettingsStore settingsStore,
+        AppCatalogService catalog,
+        WindowTrackerService tracker,
+        IconService icons)
+    {
+        _settingsStore = settingsStore;
+        _catalog = catalog;
+        _tracker = tracker;
+        _icons = icons;
+
+        InitializeComponent();
+
+        SourceInitialized += OnSourceInitialized;
+        Closed += (_, _) => Dispose();
+        _tracker.Changed += OnTrackerChanged;
+        ContextMenu = BuildBackgroundMenu();
+
+        RebuildItems(force: true);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        StopAnimation();
+        _tracker.Changed -= OnTrackerChanged;
+        _source?.RemoveHook(WndProc);
+        _source = null;
+        GC.SuppressFinalize(this);
+    }
+
+    private void OnSourceInitialized(object? sender, EventArgs e)
+    {
+        var handle = new WindowInteropHelper(this);
+        var hwnd = handle.Handle;
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        exStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, (nint)exStyle);
+
+        _source = HwndSource.FromHwnd(hwnd);
+        _source?.AddHook(WndProc);
+    }
+
+    /// <summary>
+    /// The drop shadow and the spare room reserved for magnification give the layered window
+    /// pixels with non-zero alpha outside the actual pill. Let the mouse pass through those
+    /// pixels so the dock never swallows clicks meant for the window underneath.
+    /// </summary>
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg != NativeMethods.WM_NCHITTEST || _disposed)
+        {
+            return nint.Zero;
+        }
+
+        var bits = lParam.ToInt64();
+        var screenPoint = new Point((short)(bits & 0xFFFF), (short)((bits >> 16) & 0xFFFF));
+        var local = PointFromScreen(screenPoint);
+        if (!IsInteractivePoint(local))
+        {
+            handled = true;
+            return new nint(NativeMethods.HTTRANSPARENT);
+        }
+
+        return nint.Zero;
+    }
+
+    private bool IsInteractivePoint(Point point)
+    {
+        if (Pill.ActualWidth > 0 && Pill.ActualHeight > 0)
+        {
+            var pillOrigin = Pill.TranslatePoint(new Point(0, 0), this);
+            var pillRect = new Rect(pillOrigin.X, pillOrigin.Y, Pill.ActualWidth, Pill.ActualHeight);
+            if (pillRect.Contains(point))
+            {
+                return true;
+            }
+        }
+
+        foreach (UIElement child in Strip.Children)
+        {
+            if (child is not FrameworkElement { ActualWidth: > 0, ActualHeight: > 0 } element)
+            {
+                continue;
+            }
+
+            var origin = element.TranslatePoint(new Point(0, 0), this);
+            if (new Rect(origin.X, origin.Y, element.ActualWidth, element.ActualHeight).Contains(point))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void OnTrackerChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnTrackerChanged);
+            return;
+        }
+
+        if (_tracker.IsFullscreen)
+        {
+            StopAnimation();
+            if (Visibility != Visibility.Hidden)
+            {
+                Visibility = Visibility.Hidden;
+            }
+
+            return;
+        }
+
+        if (Visibility != Visibility.Visible)
+        {
+            Visibility = Visibility.Visible;
+        }
+
+        RebuildItems(force: false);
+    }
+
+    private void RebuildItems(bool force)
+    {
+        var groups = _tracker.Groups;
+        var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var next = new List<DockItem>();
+
+        foreach (var pin in _settingsStore.Settings.PinnedApps)
+        {
+            var group = PinMatcher.FindGroup(pin, groups, matched);
+            if (group is not null)
+            {
+                matched.Add(group.Key);
+            }
+
+            var icon = ResolveIcon(pin.IconPath, pin.IconIndex, pin.TargetPath, pin.Name);
+            next.Add(new DockItem
+            {
+                Key = pin.MatchKey,
+                Name = pin.Name,
+                Pin = pin,
+                Group = group,
+                Icon = icon,
+            });
+        }
+
+        var unpinned = groups
+            .Where(g => !matched.Contains(g.Key))
+            .Select(g => (Group: g, Entry: FindCatalogEntry(g)))
+            .OrderBy(x => x.Entry?.Name ?? x.Group.DisplayName, StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (group, entry) in unpinned)
+        {
+            var name = entry?.Name ?? group.DisplayName;
+            var exe = group.Windows.Count > 0 ? group.Windows[0].ExecutablePath : "";
+            var icon = entry is not null
+                ? ResolveIcon(entry.IconPath, entry.IconIndex, entry.TargetPath, name)
+                : ResolveIcon(exe, 0, exe, name);
+
+            next.Add(new DockItem
+            {
+                Key = group.Key,
+                Name = name,
+                Pin = null,
+                Group = group,
+                Icon = icon,
+            });
+        }
+
+        var sameShape = !force
+            && next.Count == _items.Count
+            && next.Select(i => i.Key).SequenceEqual(_items.Select(i => i.Key), StringComparer.OrdinalIgnoreCase);
+
+        if (sameShape)
+        {
+            for (var i = 0; i < next.Count; i++)
+            {
+                var existing = _items[i];
+                var updated = next[i];
+                existing.Name = updated.Name;
+                existing.Pin = updated.Pin;
+                existing.Group = updated.Group;
+                existing.Icon = updated.Icon;
+
+                if (existing.Element is not null)
+                {
+                    existing.Element.UpdateState(
+                        existing.Icon,
+                        existing.Group is not null,
+                        existing.Group?.ActiveWindow is not null);
+                    existing.Element.ToolTip = existing.Name;
+                    existing.Element.ContextMenu = BuildItemMenu(existing);
+                }
+            }
+
+            ApplyLayout(CurrentOrUnitScales());
+            return;
+        }
+
+        _items.Clear();
+        _items.AddRange(next);
+        Strip.Children.Clear();
+
+        foreach (var item in _items)
+        {
+            var element = new DockItemElement
+            {
+                Icon = item.Icon,
+                IsRunning = item.Group is not null,
+                IsActive = item.Group?.ActiveWindow is not null,
+                ToolTip = item.Name,
+                ContextMenu = BuildItemMenu(item),
+            };
+            ToolTipService.SetInitialShowDelay(element, 350);
+            ToolTipService.SetShowDuration(element, 10000);
+            ToolTipService.SetPlacement(element, PlacementMode.Top);
+            ToolTipService.SetVerticalOffset(element, -10);
+            ToolTipService.SetHorizontalOffset(element, 0);
+
+            var captured = item;
+            element.Clicked += (_, _) => OnItemClicked(captured);
+
+            item.Element = element;
+            Strip.Children.Add(element);
+        }
+
+        StopAnimation();
+        var count = _items.Count;
+        _currentScales = new double[count];
+        Array.Fill(_currentScales, DockLayout.MinScale);
+        _targetScales = new double[count];
+        Array.Fill(_targetScales, DockLayout.MinScale);
+
+        ApplyLayout(_currentScales);
+    }
+
+    private ImageSource ResolveIcon(string? iconPath, int iconIndex, string? targetPath, string fallbackName)
+    {
+        return _icons.Get(iconPath, iconIndex)
+            ?? _icons.Get(targetPath)
+            ?? IconService.LetterTile(fallbackName);
+    }
+
+    private void OnItemClicked(DockItem item)
+    {
+        if (item.Pin is { } pin)
+        {
+            var group = PinMatcher.FindGroup(pin, _tracker.Groups);
+            if (group is not null)
+            {
+                _tracker.ActivateOrToggle(group);
+            }
+            else
+            {
+                ShellLauncher.Launch(pin);
+                _tracker.Refresh();
+            }
+        }
+        else if (item.Group is { } group)
+        {
+            _tracker.ActivateOrToggle(group);
+        }
+    }
+
+    private void OnRootMouseMove(object sender, MouseEventArgs e)
+    {
+        if (_items.Count == 0)
+        {
+            return;
+        }
+
+        var offset = e.GetPosition(this).X - ActualWidth / 2.0;
+        UpdateTargetScales(offset);
+    }
+
+    private void OnRootMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_items.Count == 0)
+        {
+            return;
+        }
+
+        UpdateTargetScales(double.NaN);
+    }
+
+    private void UpdateTargetScales(double pointerOffset)
+    {
+        var dock = _settingsStore.Settings.Dock;
+        var bases = Strip.BaseWidths();
+        var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
+        var target = DockLayout.ComputeScales(bases, dock.Spacing, pointerOffset, dock.MaxScale, influence);
+
+        if (_currentScales.Length != target.Length)
+        {
+            _currentScales = new double[target.Length];
+            Array.Fill(_currentScales, DockLayout.MinScale);
+        }
+
+        _targetScales = target;
+        StartAnimation();
+    }
+
+    private void StartAnimation()
+    {
+        if (_animating)
+        {
+            return;
+        }
+
+        _animating = true;
+        CompositionTarget.Rendering += OnRendering;
+    }
+
+    private void StopAnimation()
+    {
+        if (!_animating)
+        {
+            return;
+        }
+
+        _animating = false;
+        CompositionTarget.Rendering -= OnRendering;
+    }
+
+    private void OnRendering(object? sender, EventArgs e)
+    {
+        if (_disposed || _currentScales.Length != _targetScales.Length)
+        {
+            StopAnimation();
+            return;
+        }
+
+        var moving = false;
+        for (var i = 0; i < _currentScales.Length; i++)
+        {
+            var diff = _targetScales[i] - _currentScales[i];
+            if (Math.Abs(diff) > 0.0015)
+            {
+                _currentScales[i] += diff * 0.32;
+                moving = true;
+            }
+            else
+            {
+                _currentScales[i] = _targetScales[i];
+            }
+        }
+
+        ApplyLayout(_currentScales);
+
+        if (!moving)
+        {
+            StopAnimation();
+        }
+    }
+
+    private double[] CurrentOrUnitScales()
+    {
+        if (_currentScales.Length == _items.Count)
+        {
+            return _currentScales;
+        }
+
+        var scales = new double[_items.Count];
+        for (var i = 0; i < scales.Length; i++)
+        {
+            scales[i] = i < _currentScales.Length ? _currentScales[i] : DockLayout.MinScale;
+        }
+
+        return scales;
+    }
+
+    private void ApplyLayout(double[] scales)
+    {
+        var dock = _settingsStore.Settings.Dock;
+        var bases = Strip.BaseWidths();
+        var total = bases.Length > 0 ? DockLayout.TotalWidth(bases, scales, dock.Spacing) : 0;
+        var pillHeight = dock.IconSize + TopPad + DotZone + BottomPad;
+        var extraTop = (dock.MaxScale - 1.0) * dock.IconSize + TopSpare;
+
+        // The window itself stays a fixed size for the current item count so per-frame hover
+        // animation only re-arranges visuals. Fully transparent pixels of the layered window
+        // pass mouse input through to windows underneath, so the spare width is harmless.
+        var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
+        var maxTotal = bases.Length > 0
+            ? DockLayout.MaxScaledWidth(bases, dock.Spacing, dock.MaxScale, influence)
+            : 0;
+        var windowWidth = Math.Max(160, maxTotal + 2 * (ShadowSide + dock.Padding) + 8);
+        var windowHeight = ShadowBottom + pillHeight + extraTop;
+
+        if (Math.Abs(Width - windowWidth) > 0.01 || Math.Abs(Height - windowHeight) > 0.01)
+        {
+            Width = windowWidth;
+            Height = windowHeight;
+        }
+
+        var pillWidth = bases.Length > 0
+            ? total + 2 * dock.Padding
+            : dock.IconSize + 2 * dock.Padding;
+
+        Pill.Width = pillWidth;
+        Pill.Height = pillHeight;
+        Pill.Margin = new Thickness(0, 0, 0, ShadowBottom);
+        Pill.CornerRadius = new CornerRadius(dock.CornerRadius);
+
+        Strip.Margin = new Thickness(0, 0, 0, ShadowBottom);
+        Strip.IconSize = dock.IconSize;
+        Strip.Spacing = dock.Spacing;
+        Strip.BottomPadding = BottomPad;
+        Strip.ItemBottomOffset = DotZone;
+        Strip.Scales = scales;
+
+        var workArea = SystemParameters.WorkArea;
+        Left = workArea.Left + (workArea.Width - windowWidth) / 2.0;
+        Top = workArea.Bottom - windowHeight - dock.BottomMargin;
+
+        UpdateLayout();
+    }
+
+    private ContextMenu BuildItemMenu(DockItem item)
+    {
+        var menu = new ContextMenu();
+
+        if (item.Pin is { } pin)
+        {
+            AddMenuItem(menu, "Open new window", () => ShellLauncher.Launch(pin));
+
+            var group = item.Group ?? PinMatcher.FindGroup(pin, _tracker.Groups);
+            if (group is not null)
+            {
+                var groupKey = group.Key;
+                AddMenuItem(menu, "Close window", () =>
+                {
+                    var current = FindGroup(groupKey);
+                    if (current is not null)
+                    {
+                        _tracker.CloseWindow(_tracker.GetTargetHandle(current));
+                    }
+                });
+
+                if (group.Windows.Count > 1)
+                {
+                    AddMenuItem(menu, "Close all windows", () => CloseAllWindows(groupKey));
+                }
+            }
+
+            menu.Items.Add(new Separator());
+            AddMenuItem(menu, "Unpin from Dock", () => Unpin(pin));
+        }
+        else if (item.Group is { } group)
+        {
+            var key = group.Key;
+            if (FindCatalogEntry(group) is not null)
+            {
+                AddMenuItem(menu, "Pin to Dock", () => PinGroup(key));
+            }
+
+            AddMenuItem(menu, "Close window", () =>
+            {
+                var current = FindGroup(key);
+                if (current is not null)
+                {
+                    _tracker.CloseWindow(_tracker.GetTargetHandle(current));
+                }
+            });
+
+            if (group.Windows.Count > 1)
+            {
+                AddMenuItem(menu, "Close all windows", () => CloseAllWindows(key));
+            }
+
+            menu.Items.Add(new Separator());
+            AddMenuItem(menu, "Exit Harbor", ExitHarbor);
+        }
+
+        return menu;
+    }
+
+    private ContextMenu BuildBackgroundMenu()
+    {
+        var menu = new ContextMenu();
+        AddMenuItem(menu, "Reload apps", () =>
+        {
+            _catalog.Load();
+            RebuildItems(force: true);
+        });
+        AddMenuItem(menu, "Open settings file", () => ShellLauncher.Launch(_settingsStore.FilePath, null, null));
+        menu.Items.Add(new Separator());
+        AddMenuItem(menu, "Exit Harbor", ExitHarbor);
+        return menu;
+    }
+
+    private static void AddMenuItem(ContextMenu menu, string header, Action action)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => action();
+        menu.Items.Add(item);
+    }
+
+    private AppWindowGroup? FindGroup(string key)
+        => _tracker.Groups.FirstOrDefault(g => g.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+    private AppEntry? FindCatalogEntry(AppWindowGroup group)
+    {
+        var exe = group.Windows.Count > 0 ? group.Windows[0].ExecutablePath : "";
+        var entry = _catalog.FindByTarget(exe);
+        if (entry is null && WindowFilter.IsFrameKey(group.Key))
+        {
+            entry = _catalog.FindByName(group.DisplayName);
+        }
+
+        return entry;
+    }
+
+    private void CloseAllWindows(string key)
+    {
+        var current = FindGroup(key);
+        if (current is null)
+        {
+            return;
+        }
+
+        foreach (var window in current.Windows.ToArray())
+        {
+            _tracker.CloseWindow(window.Handle);
+        }
+    }
+
+    private void PinGroup(string key)
+    {
+        var group = FindGroup(key);
+        if (group is null || group.Windows.Count == 0)
+        {
+            return;
+        }
+
+        var entry = FindCatalogEntry(group);
+        if (entry is null)
+        {
+            return;
+        }
+
+        var pin = entry.ToPinned();
+        if (_settingsStore.Settings.PinnedApps.Any(p => PinMatcher.FindGroup(p, [group]) is not null))
+        {
+            return;
+        }
+
+        _settingsStore.Settings.PinnedApps.Add(pin);
+        SaveSettings();
+        RebuildItems(force: false);
+    }
+
+    private void Unpin(PinnedApp pin)
+    {
+        var removed = _settingsStore.Settings.PinnedApps.RemoveAll(p =>
+            p.Id.Equals(pin.Id, StringComparison.OrdinalIgnoreCase)
+            || p.MatchKey.Equals(pin.MatchKey, StringComparison.OrdinalIgnoreCase));
+        if (removed == 0)
+        {
+            return;
+        }
+
+        SaveSettings();
+        RebuildItems(force: false);
+    }
+
+    private void SaveSettings()
+    {
+        try
+        {
+            _settingsStore.Save();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not save settings", ex);
+        }
+    }
+
+    private void ExitHarbor()
+    {
+        Application.Current.Shutdown();
+    }
+
+    private sealed class DockItem
+    {
+        public string Key { get; init; } = "";
+        public string Name { get; set; } = "";
+        public PinnedApp? Pin { get; set; }
+        public AppWindowGroup? Group { get; set; }
+        public ImageSource? Icon { get; set; }
+        public DockItemElement? Element { get; set; }
+    }
+}

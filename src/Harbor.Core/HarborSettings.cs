@@ -1,0 +1,96 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Harbor.Core;
+
+public sealed class HarborSettings
+{
+    public DockSettings Dock { get; set; } = new();
+    public LauncherSettings Launcher { get; set; } = new();
+    public List<PinnedApp> PinnedApps { get; set; } = [];
+
+    public void Normalize()
+    {
+        Dock ??= new DockSettings();
+        Launcher ??= new LauncherSettings();
+        PinnedApps ??= [];
+        Dock.Normalize();
+        Launcher.Normalize();
+    }
+}
+
+public sealed class DockSettings
+{
+    public double IconSize { get; set; } = 52;
+    public double MaxScale { get; set; } = 1.6;
+    public double Spacing { get; set; } = 10;
+    public double Padding { get; set; } = 10;
+    public double CornerRadius { get; set; } = 22;
+    public double BottomMargin { get; set; } = 8;
+    public double InfluenceRadiusMultiplier { get; set; } = 2.2;
+    public bool HideOnFullscreen { get; set; } = true;
+
+    public void Normalize()
+    {
+        IconSize = Math.Clamp(IconSize, 24, 96);
+        MaxScale = Math.Clamp(MaxScale, 1.0, 2.5);
+        Spacing = Math.Clamp(Spacing, 0, 32);
+        Padding = Math.Clamp(Padding, 4, 32);
+        CornerRadius = Math.Clamp(CornerRadius, 0, 48);
+        BottomMargin = Math.Clamp(BottomMargin, 0, 80);
+        InfluenceRadiusMultiplier = Math.Clamp(InfluenceRadiusMultiplier, 0.5, 5);
+    }
+}
+
+public sealed class LauncherSettings
+{
+    public double IconSize { get; set; } = 72;
+    public double Columns { get; set; } = 7;
+    public bool BlurBackdrop { get; set; } = true;
+
+    public void Normalize()
+    {
+        IconSize = Math.Clamp(IconSize, 48, 128);
+        Columns = Math.Clamp(Columns, 3, 12);
+    }
+}
+
+public static class SettingsJson
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public static string Serialize(HarborSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        return JsonSerializer.Serialize(settings, Options);
+    }
+
+    public static HarborSettings Deserialize(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return new HarborSettings();
+        }
+
+        HarborSettings? settings;
+        try
+        {
+            settings = JsonSerializer.Deserialize<HarborSettings>(json, Options);
+        }
+        catch (JsonException)
+        {
+            settings = null;
+        }
+
+        settings ??= new HarborSettings();
+        settings.Normalize();
+        return settings;
+    }
+}

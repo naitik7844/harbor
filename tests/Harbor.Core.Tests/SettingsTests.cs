@@ -1,0 +1,77 @@
+using Harbor.Core;
+
+namespace Harbor.Core.Tests;
+
+public class SettingsTests
+{
+    [Fact]
+    public void Round_trip_preserves_dock_settings_and_pins()
+    {
+        var settings = new HarborSettings
+        {
+            Dock = new DockSettings { IconSize = 60, MaxScale = 1.8, Spacing = 12, HideOnFullscreen = false },
+            Launcher = new LauncherSettings { IconSize = 80, Columns = 6 },
+            PinnedApps =
+            {
+                new PinnedApp
+                {
+                    Id = "builtin:explorer",
+                    Name = "File Explorer",
+                    TargetPath = @"C:\Windows\explorer.exe",
+                    IconPath = @"C:\Windows\explorer.exe",
+                },
+            },
+        };
+
+        var json = SettingsJson.Serialize(settings);
+        var restored = SettingsJson.Deserialize(json);
+
+        Assert.Equal(60, restored.Dock.IconSize);
+        Assert.Equal(1.8, restored.Dock.MaxScale);
+        Assert.Equal(12, restored.Dock.Spacing);
+        Assert.False(restored.Dock.HideOnFullscreen);
+        Assert.Equal(80, restored.Launcher.IconSize);
+        Assert.Equal(6, restored.Launcher.Columns);
+        Assert.Single(restored.PinnedApps);
+        Assert.Equal("File Explorer", restored.PinnedApps[0].Name);
+    }
+
+    [Fact]
+    public void Invalid_or_empty_json_falls_back_to_defaults()
+    {
+        Assert.Equal(52, SettingsJson.Deserialize("").Dock.IconSize);
+        Assert.Equal(52, SettingsJson.Deserialize("not json at all").Dock.IconSize);
+        Assert.Equal(52, SettingsJson.Deserialize("null").Dock.IconSize);
+    }
+
+    [Fact]
+    public void Normalize_clamps_out_of_range_values()
+    {
+        var settings = new HarborSettings
+        {
+            Dock = new DockSettings { IconSize = 5, MaxScale = 99, Spacing = -3, Padding = 100, CornerRadius = 1000, BottomMargin = -10 },
+            Launcher = new LauncherSettings { IconSize = 1, Columns = 100 },
+        };
+
+        settings.Normalize();
+
+        Assert.Equal(24, settings.Dock.IconSize);
+        Assert.Equal(2.5, settings.Dock.MaxScale);
+        Assert.Equal(0, settings.Dock.Spacing);
+        Assert.Equal(32, settings.Dock.Padding);
+        Assert.Equal(48, settings.Dock.CornerRadius);
+        Assert.Equal(0, settings.Dock.BottomMargin);
+        Assert.Equal(48, settings.Launcher.IconSize);
+        Assert.Equal(12, settings.Launcher.Columns);
+    }
+
+    [Fact]
+    public void Match_key_prefers_executable_target_then_executable_icon()
+    {
+        var exePin = new PinnedApp { TargetPath = @"C:\Windows\notepad.exe", IconPath = @"C:\Windows\System32\shell32.dll" };
+        Assert.Equal(@"c:\windows\notepad.exe", exePin.MatchKey);
+
+        var uriPin = new PinnedApp { TargetPath = "ms-settings:", IconPath = @"C:\Windows\ImmersiveControlPanel\SystemSettings.exe" };
+        Assert.Equal(@"c:\windows\immersivecontrolpanel\systemsettings.exe", uriPin.MatchKey);
+    }
+}
