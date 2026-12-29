@@ -447,7 +447,7 @@ public partial class DockWindow : Window, IDisposable
         if (hide)
         {
             // Do not leave the row half-magnified or a tooltip armed while the Dock is hidden
-            // (fullscreen app, Launchpad opened from the tray or logo menu).
+            // (fullscreen app, Launchpad opened from the tray or orb menu).
             ResetHoverState();
         }
 

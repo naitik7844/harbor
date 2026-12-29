@@ -17,10 +17,11 @@ using Windows.Devices.Radios;
 namespace Harbor.App;
 
 /// <summary>
-/// macOS-style menu bar at the top of the primary monitor's work area: Apple menu, active app
-/// name and its menus on the left; input language, Control Center, Wi-Fi, Bluetooth, volume,
-/// battery and date/time on the right. It never activates, so using it keeps the foreground app
-/// focused. The background is real acrylic blur tinted for the current Windows theme.
+/// macOS-style menu bar at the top of the primary monitor's work area: the animated Harbor Living
+/// Orb menu, active app name and its menus on the left; input language, Control Center, Wi-Fi,
+/// Bluetooth, volume, battery and date/time on the right. It never activates, so using it keeps
+/// the foreground app focused. The background is real acrylic blur tinted for the current Windows
+/// theme.
 /// </summary>
 public partial class TopBarWindow : Window, IDisposable, IPanelActions
 {
@@ -28,6 +29,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private const uint WmAppBarCallback = 0x8000 + 0x51;
     private const uint WM_POWERBROADCAST = 0x0218;
     private const uint WM_TIMECHANGE = 0x001E;
+    private const uint WM_SETTINGCHANGE = 0x001A;
     private const int PbtApmPowerStatusChange = 0x000A;
     private const int PbtApmBatteryLow = 0x0009;
     private const int PbtApmResumeCritical = 0x0006;
@@ -122,6 +124,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         _shellActions = shellActions;
 
         InitializeComponent();
+        Orb.IsActive = _shellActions.IsTaskbarHidden();
         _menuPopup = new BarMenuPopup(_theme);
         _menuPopup.Dismissed += OnMenuPopupDismissed;
         _panelPopup = new BarPopup(_theme);
@@ -260,6 +263,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             return;
         }
 
+        Orb.IsActive = _shellActions.IsTaskbarHidden();
         _bandRetryTicks = 0;
         _bandRetryTimer.Stop();
         Reposition(force: true);
@@ -430,6 +434,14 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             return nint.Zero;
         }
 
+        if (msg == (int)WM_SETTINGCHANGE)
+        {
+            // Accessibility "Animation effects" / contrast can change at any time; the orb re-reads
+            // the live SPI value and either resumes or stops on a single still frame.
+            Orb.RefreshMotionPreference();
+            return nint.Zero;
+        }
+
         return nint.Zero;
     }
 
@@ -546,6 +558,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private void ApplyTheme()
     {
         var palette = _theme.Palette;
+        Orb.IsLightTheme = palette.Theme == AppTheme.Light;
         Resources["BarText"] = palette.TextPrimary;
         Resources["BarTextSecondary"] = palette.TextSecondary;
         Resources["BarTextDisabled"] = palette.TextDisabled;
@@ -864,11 +877,11 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     }
 
     // ---------------------------------------------------------------------------------------
-    // Menu bar menus: logo menu, live Win32 menus or curated menus for the active app.
+    // Menu bar menus: Harbor orb menu, live Win32 menus or curated menus for the active app.
     // ---------------------------------------------------------------------------------------
 
-    private IReadOnlyList<BarMenuItem> BuildAppleMenuItems()
-        => AppleMenuBuilder.Build(
+    private IReadOnlyList<BarMenuItem> BuildOrbMenuItems()
+        => HarborMenuBuilder.Build(
             _theme,
             () => AboutDialog.Show(_theme),
             _openLaunchpad,
@@ -876,22 +889,23 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             OpenTaskManager,
             _shellActions).Items;
 
-    private void OnAppleClick(object sender, RoutedEventArgs e)
+    private void OnOrbClick(object sender, RoutedEventArgs e)
     {
-        if (_openMenuId == AppleMenuBuilder.MenuId && _menuPopup.IsOpen)
+        Orb.Pulse();
+        if (_openMenuId == HarborMenuBuilder.MenuId && _menuPopup.IsOpen)
         {
             CloseMenu();
             return;
         }
 
-        OpenMenu(AppleMenuBuilder.MenuId, AppleButton, BuildAppleMenuItems);
+        OpenMenu(HarborMenuBuilder.MenuId, OrbButton, BuildOrbMenuItems);
     }
 
-    private void OnAppleHover(object sender, MouseEventArgs e)
+    private void OnOrbHover(object sender, MouseEventArgs e)
     {
-        if (_openMenuId is not null && _openMenuId != AppleMenuBuilder.MenuId)
+        if (_openMenuId is not null && _openMenuId != HarborMenuBuilder.MenuId)
         {
-            OpenMenu(AppleMenuBuilder.MenuId, AppleButton, BuildAppleMenuItems);
+            OpenMenu(HarborMenuBuilder.MenuId, OrbButton, BuildOrbMenuItems);
         }
     }
 
@@ -1111,7 +1125,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
 
     private void SetOpenButton(string? id)
     {
-        AppleButton.Tag = id == AppleMenuBuilder.MenuId ? "Open" : null;
+        OrbButton.Tag = id == HarborMenuBuilder.MenuId ? "Open" : null;
         foreach (var (menu, button) in _menuButtons)
         {
             button.Tag = menu.Id == id ? "Open" : null;
@@ -1785,13 +1799,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         _brightnessDebounce.Start();
     }
 
-    void IPanelActions.ToggleAppearance()
-    {
-        if (!_theme.ToggleAppearance())
-        {
-            Log.Warn("Could not change the Windows app theme");
-        }
-    }
+    void IPanelActions.ToggleAppearance() => _shellActions.ToggleAppearance();
 
     /// <summary>Open Task Manager and bring it forward (it would otherwise open behind the active app).</summary>
     private async Task OpenTaskManager()

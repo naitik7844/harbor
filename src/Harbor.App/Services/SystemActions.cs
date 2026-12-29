@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Harbor.App.Services;
 
-/// <summary>Real session and power actions behind the Apple menu.</summary>
+/// <summary>Real session and power actions behind the Harbor orb menu.</summary>
 internal static class SystemActions
 {
     [DllImport("powrprof.dll", SetLastError = true)]

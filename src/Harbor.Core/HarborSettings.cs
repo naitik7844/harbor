@@ -50,7 +50,8 @@ public sealed class TaskbarSettings
     /// <summary>
     /// Hide the native Windows taskbar entirely so Harbor's menu bar owns the top edge: it is
     /// moved to the bottom edge, auto-hidden and its window hidden. The previous taskbar state is
-    /// backed up and restored when Harbor exits or this is turned off (logo or tray menu).
+    /// backed up and restored when Harbor exits or this is turned off (**macOS Desktop Mode** in
+    /// the orb or tray menu).
     /// </summary>
     public bool AutoHideNative { get; set; } = true;
 

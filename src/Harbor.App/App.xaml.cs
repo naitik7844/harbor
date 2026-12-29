@@ -76,8 +76,8 @@ public partial class App : Application
             // Remove the native taskbar from view while Harbor runs: it is moved to the bottom
             // and auto-hidden in the shell settings and its window is hidden, so Harbor's bar is
             // the only bar. It is shown again and restored to the saved original setup when
-            // Harbor exits or "Hide Windows Taskbar" is turned off in the logo menu. Must happen
-            // before the bar is shown so the work area is settled from the first frame.
+            // Harbor exits or "macOS Desktop Mode" is turned off in the orb menu or tray menu.
+            // Must happen before the bar is shown so the work area is settled from the first frame.
             _taskbar = new TaskbarService();
             if (_settingsStore.Settings.Taskbar.AutoHideNative)
             {
@@ -97,6 +97,7 @@ public partial class App : Application
             {
                 IsTaskbarHidden = () => _settingsStore?.Settings.Taskbar.AutoHideNative ?? true,
                 SetTaskbarHidden = SetAutoHideNativeTaskbar,
+                ToggleAppearance = ToggleAppearance,
                 GetAutoTidyIcons = () => _settingsStore?.Settings.Desktop.AutoTidyIcons ?? true,
                 SetAutoTidyIcons = enabled => SetAutoTidyDesktopIcons(enabled, tidyNow: true),
                 RestoreIconLayout = () => RunDesktopIcons(tidy: false),
@@ -236,14 +237,14 @@ public partial class App : Application
         trafficLights.Click += (_, _) => SetShowWindowTrafficLights(trafficLights.IsChecked);
         menu.Items.Add(trafficLights);
 
-        var hideTaskbar = new MenuItem
+        var desktopMode = new MenuItem
         {
-            Header = "Hide Windows Taskbar",
+            Header = "macOS Desktop Mode",
             IsCheckable = true,
             IsChecked = _settingsStore?.Settings.Taskbar.AutoHideNative ?? true,
         };
-        hideTaskbar.Click += (_, _) => SetAutoHideNativeTaskbar(hideTaskbar.IsChecked);
-        menu.Items.Add(hideTaskbar);
+        desktopMode.Click += (_, _) => SetAutoHideNativeTaskbar(desktopMode.IsChecked);
+        menu.Items.Add(desktopMode);
 
         var autoTidyIcons = new MenuItem
         {
@@ -272,6 +273,14 @@ public partial class App : Application
         var item = new MenuItem { Header = header };
         item.Click += (_, _) => action();
         menu.Items.Add(item);
+    }
+
+    private void ToggleAppearance()
+    {
+        if (_theme?.ToggleAppearance() != true)
+        {
+            Log.Warn("Could not change the Windows app theme");
+        }
     }
 
     private void SyncStartWithWindows()

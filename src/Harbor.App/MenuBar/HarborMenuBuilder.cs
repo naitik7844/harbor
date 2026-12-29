@@ -5,13 +5,14 @@ using Harbor.App.Interop;
 namespace Harbor.App.MenuBar;
 
 /// <summary>
-/// Harbor's own shell commands surfaced in the logo menu, since the native taskbar (and the tray
-/// icon that lives on it) is hidden while Harbor runs.
+/// Harbor's own shell commands surfaced in the Living Orb menu, since the native taskbar (and the
+/// tray icon that lives on it) is hidden while Harbor runs.
 /// </summary>
 public sealed class HarborShellActions
 {
     public required Func<bool> IsTaskbarHidden { get; init; }
     public required Action<bool> SetTaskbarHidden { get; init; }
+    public required Action ToggleAppearance { get; init; }
     public required Func<bool> GetAutoTidyIcons { get; init; }
     public required Action<bool> SetAutoTidyIcons { get; init; }
     public required Action RestoreIconLayout { get; init; }
@@ -20,10 +21,10 @@ public sealed class HarborShellActions
     public required Action Quit { get; init; }
 }
 
-/// <summary>The menu behind the logo: real session and power actions, each confirmed when destructive.</summary>
-internal static class AppleMenuBuilder
+/// <summary>The quick menu behind the Living Orb: real session, appearance and shell actions, with destructive ones confirmed.</summary>
+internal static class HarborMenuBuilder
 {
-    public const string MenuId = "__apple__";
+    public const string MenuId = "__harbor__";
 
     public static BarMenu Build(
         ThemeService theme,
@@ -40,9 +41,12 @@ internal static class AppleMenuBuilder
             [
                 BarMenuItem.Command("About This PC", showAbout),
                 BarMenuItem.Command("Launchpad", openLaunchpad),
+                BarMenuItem.Command(
+                    theme.Palette.Theme == AppTheme.Dark ? "Switch to Light Appearance" : "Switch to Dark Appearance",
+                    shell.ToggleAppearance),
                 BarMenuItem.Separator(),
                 BarMenuItem.Command(
-                    "Hide Windows Taskbar",
+                    "macOS Desktop Mode",
                     () => shell.SetTaskbarHidden(!shell.IsTaskbarHidden()),
                     isChecked: shell.IsTaskbarHidden()),
                 BarMenuItem.Command(

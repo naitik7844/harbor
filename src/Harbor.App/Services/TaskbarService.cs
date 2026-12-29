@@ -8,7 +8,7 @@ namespace Harbor.App.Services;
 
 /// <summary>
 /// Removes the native Windows taskbar from view while Harbor runs, without terminating or
-/// patching Explorer. When the "Hide Windows Taskbar" option is on (default):
+/// patching Explorer. When the "macOS Desktop Mode" option is on (default):
 ///
 /// 1. The taskbar is moved to the bottom edge and put in auto-hide (registry StuckRects3 /
 ///    TaskbarLocation + ABM_SETSTATE), so Explorer starts the same way after a restart or
