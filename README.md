@@ -31,7 +31,7 @@ dotnet test
 dotnet run --project src\Harbor.App
 ```
 
-To produce a self-contained build:
+To publish a single-file build (requires the .NET 9 Desktop Runtime on the target machine):
 
 ```powershell
 dotnet publish src\Harbor.App\Harbor.App.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true
