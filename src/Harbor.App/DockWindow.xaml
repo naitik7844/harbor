@@ -19,8 +19,8 @@
     <Grid x:Name="Root"
           MouseMove="OnRootMouseMove"
           MouseLeave="OnRootMouseLeave">
-        <!-- Soft shadow ring around the pill. The pill interior is clipped out so the acrylic
-             backplate window underneath stays untouched; transparent pixels pass clicks through. -->
+        <!-- Soft shadow ring around the pill. The pill interior is clipped out so the shadow never
+             darkens the glass; transparent pixels pass clicks through. -->
         <Grid x:Name="ShadowLayer" IsHitTestVisible="False">
             <Border x:Name="ShadowShape"
                     VerticalAlignment="Bottom"
@@ -28,9 +28,9 @@
                     Background="Black" />
         </Grid>
 
-        <!-- Border and hit carrier for the glass: the blur and tint come from DockBackplateWindow
-             (or this border becomes opaque when Windows transparency effects are off). The sheen
-             child adds the subtle top-lit glass highlight. -->
+        <!-- Glass pill: the border's background is the live blurred backdrop captured behind the
+             Dock (or the opaque themed fallback), clipped to its anti-aliased rounded corners;
+             PillSheen overlays the tinted glass highlight. -->
         <Border x:Name="Pill"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Center"

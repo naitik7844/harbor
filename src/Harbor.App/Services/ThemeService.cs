@@ -19,10 +19,9 @@ public sealed class ThemePalette
     public bool UseAcrylic { get; init; }
     public Color AccentColor { get; init; }
 
-    /// <summary>ABGR tint passed to the acrylic backdrop for the bar, popups and the Dock.</summary>
+    /// <summary>ABGR tint passed to the acrylic backdrop for the bar and popups.</summary>
     public uint BarTint { get; init; }
     public uint PopupTint { get; init; }
-    public uint DockTint { get; init; }
 
     public Brush Accent { get; init; } = Brushes.DodgerBlue;
     public Brush BarOverlay { get; init; } = Brushes.Transparent;
@@ -51,6 +50,7 @@ public sealed class ThemePalette
     public Brush DockDotRunning { get; init; } = Brushes.White;
     public Brush DockSeparator { get; init; } = Brushes.Gray;
     public Brush DockSheen { get; init; } = Brushes.Transparent;
+    public Brush DockGlass { get; init; } = Brushes.Transparent;
     public Color ShadowColor { get; init; } = Colors.Black;
 }
 
@@ -267,8 +267,6 @@ public sealed class ThemeService : IDisposable
         Accent = Solid(accent),
         BarTint = acrylic ? 0xB81E1E20 : 0xFF26262A,
         PopupTint = acrylic ? 0xD61C1C1E : 0xFF1E1E21,
-        // DockTint is 0xAABBGGRR for BackdropNative.ApplyAcrylic (blue-tinted glass).
-        DockTint = acrylic ? 0xA67C5837 : 0xFF2F4A68,
         BarOverlay = acrylic ? Gradient(0x12, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Solid(0xFF26262A),
         BarOpaque = Solid(0xFF26262A),
         BarBorder = Solid(0x1FFFFFFF),
@@ -295,6 +293,11 @@ public sealed class ThemeService : IDisposable
         DockDotRunning = Solid(0xB3FFFFFF),
         DockSeparator = Solid(0x4DFFFFFF),
         DockSheen = acrylic ? Gradient(0x42, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
+        // Tinted glass drawn over the blurred backdrop: cool top highlight, deep blue middle and
+        // a slightly denser bottom so the pill reads as translucent frosted glass.
+        DockGlass = acrylic
+            ? Glass((0.0, 0x5C9FB6D8), (0.42, 0x662E4466), (1.0, 0x75202F4A))
+            : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };
 
@@ -306,8 +309,6 @@ public sealed class ThemeService : IDisposable
         Accent = Solid(accent),
         BarTint = acrylic ? 0xB8F2F2F5 : 0xFFECECEF,
         PopupTint = acrylic ? 0xDAF4F4F7 : 0xFFF7F7F9,
-        // 0xAABBGGRR (blue-tinted glass); matches the dark theme's Dock hue.
-        DockTint = acrylic ? 0xA6F8EEE4 : 0xFFE4EEF8,
         BarOverlay = acrylic ? Gradient(0x4D, 0xFF, 0xFF, 0xFF, 0x14, 0xFF, 0xFF, 0xFF) : Solid(0xFFECECEF),
         BarOpaque = Solid(0xFFECECEF),
         BarBorder = Solid(0x17000000),
@@ -334,6 +335,9 @@ public sealed class ThemeService : IDisposable
         DockDotRunning = Solid(0x991D1D1F),
         DockSeparator = Solid(0x33000000),
         DockSheen = acrylic ? Gradient(0x73, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
+        DockGlass = acrylic
+            ? Glass((0.0, 0x73FFFFFF), (0.45, 0x59E9F0FA), (1.0, 0x66D7E4F4))
+            : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };
 
@@ -361,6 +365,28 @@ public sealed class ThemeService : IDisposable
         };
         brush.GradientStops.Add(new GradientStop(Color.FromArgb(a1, r1, g1, b1), 0));
         brush.GradientStops.Add(new GradientStop(Color.FromArgb(a2, r2, g2, b2), 1));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush Glass(params (double Offset, uint Argb)[] stops)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+        };
+        foreach (var (offset, argb) in stops)
+        {
+            brush.GradientStops.Add(new GradientStop(
+                Color.FromArgb(
+                    (byte)(argb >> 24),
+                    (byte)(argb >> 16),
+                    (byte)(argb >> 8),
+                    (byte)argb),
+                offset));
+        }
+
         brush.Freeze();
         return brush;
     }

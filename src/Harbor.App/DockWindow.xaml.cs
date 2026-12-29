@@ -38,10 +38,6 @@ public partial class DockWindow : Window, IDisposable
     private const double TooltipGap = 4;
     private const double TooltipEdge = 4;
 
-    // WPF hit-tests layered windows per pixel, so the pill needs an almost invisible carrier for
-    // the whole surface to be clickable above the acrylic backplate (same trick as BarPopup).
-    private static readonly Brush HitCarrier = Frozen(0x01, 0x00, 0x00, 0x00);
-
     private readonly SettingsStore _settingsStore;
     private readonly AppCatalogService _catalog;
     private readonly WindowTrackerService _tracker;
@@ -51,7 +47,8 @@ public partial class DockWindow : Window, IDisposable
     private readonly Func<bool> _getStartWithWindows;
     private readonly Action<bool> _setStartWithWindows;
     private readonly List<DockItem> _items = [];
-    private readonly DockBackplateWindow _backplate;
+    private readonly DockBackdrop _backdrop;
+    private readonly ImageBrush _blurBrush;
     private readonly DropShadowEffect _shadowEffect;
     private readonly DispatcherTimer _tooltipTimer;
     private readonly DispatcherTimer _trashTimer;
@@ -64,7 +61,6 @@ public partial class DockWindow : Window, IDisposable
     private double _pillY;
     private double _pillW;
     private double _pillH;
-    private double _pillRadius = 12;
     private DockItemElement? _hoveredElement;
     private int _tooltipIndex = -1;
     private int _bounceChildIndex = -1;
@@ -106,7 +102,10 @@ public partial class DockWindow : Window, IDisposable
             RenderingBias = RenderingBias.Quality,
         };
         ShadowShape.Effect = _shadowEffect;
-        _backplate = new DockBackplateWindow(theme);
+        _blurBrush = new ImageBrush { Stretch = Stretch.Fill };
+        _backdrop = new DockBackdrop();
+        _backdrop.Updated += OnBackdropChanged;
+        _backdrop.Failed += OnBackdropChanged;
 
         _tooltipTimer = new DispatcherTimer(DispatcherPriority.Normal)
         {
@@ -163,7 +162,9 @@ public partial class DockWindow : Window, IDisposable
         _tracker.Changed -= OnTrackerChanged;
         _theme.Changed -= OnThemeChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
-        _backplate.Dispose();
+        _backdrop.Updated -= OnBackdropChanged;
+        _backdrop.Failed -= OnBackdropChanged;
+        _backdrop.Dispose();
         _source?.RemoveHook(WndProc);
         _source = null;
         GC.SuppressFinalize(this);
@@ -179,7 +180,7 @@ public partial class DockWindow : Window, IDisposable
 
         _source = HwndSource.FromHwnd(hwnd);
         _source?.AddHook(WndProc);
-        SyncBackplate();
+        SyncBackdrop();
     }
 
     private void OnThemeChanged()
@@ -196,7 +197,7 @@ public partial class DockWindow : Window, IDisposable
         }
 
         ApplyTheme();
-        SyncBackplate();
+        SyncBackdrop();
     }
 
     private void OnSystemParametersChanged(object? sender, PropertyChangedEventArgs e)
@@ -236,8 +237,7 @@ public partial class DockWindow : Window, IDisposable
     {
         var palette = _theme.Palette;
         Pill.BorderBrush = palette.DockBorder;
-        Pill.Background = palette.UseAcrylic ? HitCarrier : palette.DockOpaque;
-        PillSheen.Background = palette.DockSheen;
+        ApplyPillBackground();
         _shadowEffect.Color = palette.ShadowColor;
         _shadowEffect.Opacity = palette.Theme == AppTheme.Light ? 0.26 : 0.48;
 
@@ -260,45 +260,92 @@ public partial class DockWindow : Window, IDisposable
     }
 
     /// <summary>
-    /// Shows, positions or hides the acrylic backplate for the current pill rectangle and keeps
-    /// it directly below the Dock window in the topmost band.
+    /// Paints the pill with the live blurred backdrop (tinted glass overlay on top) when Windows
+    /// transparency effects are on and the capture is working, and with the opaque themed pill
+    /// otherwise. The background brush is clipped to the Border's anti-aliased rounded corners.
     /// </summary>
-    private void SyncBackplate()
+    private void ApplyPillBackground()
     {
-        if (_disposed || _backplate is null)
+        if (_disposed)
+        {
+            return;
+        }
+
+        var palette = _theme.Palette;
+        Brush background;
+        Brush sheen;
+        if (!palette.UseAcrylic)
+        {
+            background = palette.DockOpaque;
+            sheen = palette.DockSheen;
+        }
+        else if (_backdrop.Bitmap is { } bitmap)
+        {
+            if (!ReferenceEquals(_blurBrush.ImageSource, bitmap))
+            {
+                _blurBrush.ImageSource = bitmap;
+            }
+
+            background = _blurBrush;
+            sheen = palette.DockGlass;
+        }
+        else
+        {
+            // Transparency is on but the backdrop sample is unavailable: keep the Dock readable
+            // with the solid themed glass colour and its top-lit sheen.
+            background = palette.DockOpaque;
+            sheen = palette.DockSheen;
+        }
+
+        if (!ReferenceEquals(Pill.Background, background))
+        {
+            Pill.Background = background;
+        }
+
+        if (!ReferenceEquals(PillSheen.Background, sheen))
+        {
+            PillSheen.Background = sheen;
+        }
+    }
+
+    private void OnBackdropChanged() => ApplyPillBackground();
+
+    /// <summary>
+    /// Keeps the live backdrop capture sampling behind the pill while the Dock is visible with
+    /// transparency effects on, and pauses it otherwise. Geometry is only re-applied when the
+    /// physical pill rectangle, scale or screen bounds change, so calling this from the hover
+    /// animation loop is cheap.
+    /// </summary>
+    private void SyncBackdrop()
+    {
+        if (_disposed || _backdrop is null)
         {
             return;
         }
 
         if (!_theme.Palette.UseAcrylic || Visibility != Visibility.Visible || _source is null || _pillW <= 0 || _pillH <= 0)
         {
-            _backplate.HideBackplate();
+            _backdrop.Suspend();
+            ApplyPillBackground();
             return;
         }
 
-        var shown = _backplate.ShowAt(Left + _pillX, Top + _pillY, _pillW, _pillH, _pillRadius);
-        if (shown)
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero || !NativeMethods.GetWindowRect(hwnd, out var rect))
         {
-            var dockHwnd = new WindowInteropHelper(this).Handle;
-            if (dockHwnd != nint.Zero)
-            {
-                NativeMethods.SetWindowPos(
-                    _backplate.Handle,
-                    dockHwnd,
-                    0,
-                    0,
-                    0,
-                    0,
-                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
-            }
+            _backdrop.Suspend();
+            ApplyPillBackground();
+            return;
         }
-    }
 
-    private static Brush Frozen(byte a, byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
-        brush.Freeze();
-        return brush;
+        var dpi = NativeMethods.GetDpiForWindow(hwnd);
+        var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        var pillLeft = rect.Left + (int)Math.Round(_pillX * scale);
+        var pillTop = rect.Top + (int)Math.Round(_pillY * scale);
+        var pillWidth = (int)Math.Round(_pillW * scale);
+        var pillHeight = (int)Math.Round(_pillH * scale);
+        _backdrop.Configure(pillLeft, pillTop, pillWidth, pillHeight, scale, hwnd);
+        ApplyPillBackground();
     }
 
     /// <summary>
@@ -410,7 +457,7 @@ public partial class DockWindow : Window, IDisposable
             Visibility = target;
         }
 
-        SyncBackplate();
+        SyncBackdrop();
     }
 
     /// <summary>
@@ -1078,16 +1125,15 @@ public partial class DockWindow : Window, IDisposable
         _pillY = pillTop;
         _pillW = pillWidth;
         _pillH = pillHeight;
-        _pillRadius = dock.CornerRadius;
 
         UpdateLayout();
-        SyncBackplate();
+        SyncBackdrop();
         UpdateTooltipPosition();
     }
 
     /// <summary>
-    /// Clips the shadow layer to a ring around the pill so the soft shadow spills outside the
-    /// glass while the pill interior stays fully transparent for the acrylic backplate.
+    /// Clips the shadow layer to a ring around the pill so the soft shadow only spills outside
+    /// the glass and never darkens the pill interior.
     /// </summary>
     private void UpdateShadowClip(
         double windowWidth,
