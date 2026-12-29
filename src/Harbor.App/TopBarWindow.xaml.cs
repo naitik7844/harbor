@@ -52,6 +52,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private readonly IconService _icons;
     private readonly ThemeService _theme;
     private readonly Action _openLaunchpad;
+    private readonly HarborShellActions _shellActions;
     private readonly DispatcherTimer _clockTimer;
     private readonly DispatcherTimer _bandWatchdog;
     private readonly SystemStatusService _systemStatus = new();
@@ -107,13 +108,15 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         WindowTrackerService tracker,
         IconService icons,
         ThemeService theme,
-        Action openLaunchpad)
+        Action openLaunchpad,
+        HarborShellActions shellActions)
     {
         _catalog = catalog;
         _tracker = tracker;
         _icons = icons;
         _theme = theme;
         _openLaunchpad = openLaunchpad;
+        _shellActions = shellActions;
 
         InitializeComponent();
         _menuPopup = new BarMenuPopup(_theme);
@@ -773,7 +776,8 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             () => AboutDialog.Show(_theme),
             _openLaunchpad,
             LaunchSettings,
-            OpenTaskManager).Items;
+            OpenTaskManager,
+            _shellActions).Items;
 
     private void OnAppleClick(object sender, RoutedEventArgs e)
     {

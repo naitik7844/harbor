@@ -73,10 +73,11 @@ public partial class App : Application
 
             SyncStartWithWindows();
 
-            // Make Harbor's bar the only bar at the top edge: the native taskbar moves to the
-            // bottom and auto-hides (recoverable at the bottom edge, and restored when Harbor
-            // exits or the tray option is turned off). Must happen before the bar is shown so it
-            // reserves the top strip from the first frame.
+            // Remove the native taskbar from view while Harbor runs: it is moved to the bottom
+            // and auto-hidden in the shell settings and its window is hidden, so Harbor's bar is
+            // the only bar. It is shown again and restored to the saved original setup when
+            // Harbor exits or "Hide Windows Taskbar" is turned off in the logo menu. Must happen
+            // before the bar is shown so the work area is settled from the first frame.
             _taskbar = new TaskbarService();
             if (_settingsStore.Settings.Taskbar.AutoHideNative)
             {
@@ -92,7 +93,24 @@ public partial class App : Application
                 OpenLaunchpad,
                 () => _settingsStore.Settings.General.StartWithWindows,
                 SetStartWithWindows);
-            _bar = new TopBarWindow(_settingsStore, _catalog, _tracker, _icons, _theme, OpenLaunchpad);
+            var shellActions = new MenuBar.HarborShellActions
+            {
+                IsTaskbarHidden = () => _settingsStore?.Settings.Taskbar.AutoHideNative ?? true,
+                SetTaskbarHidden = SetAutoHideNativeTaskbar,
+                GetAutoTidyIcons = () => _settingsStore?.Settings.Desktop.AutoTidyIcons ?? true,
+                SetAutoTidyIcons = enabled => SetAutoTidyDesktopIcons(enabled, tidyNow: true),
+                RestoreIconLayout = () => RunDesktopIcons(tidy: false),
+                HasIconBackup = () => _desktopIcons?.HasBackup ?? false,
+                OpenSettingsFile = () =>
+                {
+                    if (_settingsStore is not null)
+                    {
+                        ShellLauncher.Launch(_settingsStore.FilePath, null, null);
+                    }
+                },
+                Quit = ExitHarbor,
+            };
+            _bar = new TopBarWindow(_settingsStore, _catalog, _tracker, _icons, _theme, OpenLaunchpad, shellActions);
             _launchpad = new LaunchpadWindow(_catalog, _tracker, _icons);
             _launchpad.Dismissed += OnLaunchpadDismissed;
 
@@ -218,14 +236,14 @@ public partial class App : Application
         trafficLights.Click += (_, _) => SetShowWindowTrafficLights(trafficLights.IsChecked);
         menu.Items.Add(trafficLights);
 
-        var autoHideTaskbar = new MenuItem
+        var hideTaskbar = new MenuItem
         {
-            Header = "Auto-hide Windows Taskbar",
+            Header = "Hide Windows Taskbar",
             IsCheckable = true,
             IsChecked = _settingsStore?.Settings.Taskbar.AutoHideNative ?? true,
         };
-        autoHideTaskbar.Click += (_, _) => SetAutoHideNativeTaskbar(autoHideTaskbar.IsChecked);
-        menu.Items.Add(autoHideTaskbar);
+        hideTaskbar.Click += (_, _) => SetAutoHideNativeTaskbar(hideTaskbar.IsChecked);
+        menu.Items.Add(hideTaskbar);
 
         var autoTidyIcons = new MenuItem
         {
@@ -585,6 +603,7 @@ public partial class App : Application
         _launchpad?.Dispose();
         _bar?.Dispose();
         _taskbar?.Restore();
+        _taskbar?.Dispose();
         _theme?.Dispose();
         _dock?.Dispose();
         _tracker?.Stop();

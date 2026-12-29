@@ -7,6 +7,13 @@ namespace Harbor.App.Controls;
 /// <summary>Lays out dock icons with magnification and keeps the strip centred.</summary>
 internal sealed class DockStrip : Panel
 {
+    /// <summary>Width of the hairline divider between the apps and the Trash.</summary>
+    public const double SeparatorWidth = 1.0;
+
+    private IReadOnlyList<double> _scales = [];
+    private int _bounceIndex = -1;
+    private double _bounceOffset;
+
     public double IconSize { get; set; } = 52;
     public double Spacing { get; set; } = 10;
     public double BottomPadding { get; set; } = 6;
@@ -14,7 +21,37 @@ internal sealed class DockStrip : Panel
     /// <summary>Extra height below each icon reserved for the running indicator.</summary>
     public double ItemBottomOffset { get; set; } = 12;
 
-    private IReadOnlyList<double> _scales = [];
+    /// <summary>Index (in <see cref="Panel.Children"/>) of the icon currently hopping up.</summary>
+    public int BounceIndex
+    {
+        get => _bounceIndex;
+        set
+        {
+            if (_bounceIndex == value)
+            {
+                return;
+            }
+
+            _bounceIndex = value;
+            InvalidateArrange();
+        }
+    }
+
+    /// <summary>Current upward lift of the bouncing icon, in DIPs (positive = up).</summary>
+    public double BounceOffset
+    {
+        get => _bounceOffset;
+        set
+        {
+            if (Math.Abs(_bounceOffset - value) < 0.01)
+            {
+                return;
+            }
+
+            _bounceOffset = value;
+            InvalidateArrange();
+        }
+    }
 
     public IReadOnlyList<double> Scales
     {
@@ -27,10 +64,18 @@ internal sealed class DockStrip : Panel
         }
     }
 
+    public static bool IsSeparator(UIElement child) => child is DockSeparatorElement;
+
+    public int IndexOf(UIElement child) => InternalChildren.IndexOf(child);
+
     public double[] BaseWidths()
     {
         var widths = new double[InternalChildren.Count];
-        Array.Fill(widths, IconSize);
+        for (var i = 0; i < widths.Length; i++)
+        {
+            widths[i] = IsSeparator(InternalChildren[i]) ? SeparatorWidth : IconSize;
+        }
+
         return widths;
     }
 
@@ -45,7 +90,14 @@ internal sealed class DockStrip : Panel
         var count = InternalChildren.Count;
         foreach (UIElement child in InternalChildren)
         {
-            child.Measure(new Size(IconSize * 2.5, IconSize * 2.5 + ItemBottomOffset));
+            if (IsSeparator(child))
+            {
+                child.Measure(new Size(SeparatorWidth, IconSize));
+            }
+            else
+            {
+                child.Measure(new Size(IconSize * 2.5, IconSize * 2.5 + ItemBottomOffset));
+            }
         }
 
         var scales = NormalizedScales(count);
@@ -67,11 +119,25 @@ internal sealed class DockStrip : Panel
         var layouts = DockLayout.Arrange(BaseWidths(), scales, Spacing);
         for (var i = 0; i < count; i++)
         {
+            var child = InternalChildren[i];
+            var x = finalSize.Width / 2.0 + layouts[i].X;
+            if (IsSeparator(child))
+            {
+                // The divider spans the unmagnified icon band, bottom-aligned with the icons.
+                var separatorY = finalSize.Height - BottomPadding - ItemBottomOffset - IconSize;
+                child.Arrange(new Rect(x, separatorY, SeparatorWidth, IconSize));
+                continue;
+            }
+
             var itemWidth = layouts[i].Width;
             var itemHeight = itemWidth + ItemBottomOffset;
-            var x = finalSize.Width / 2.0 + layouts[i].X;
             var y = finalSize.Height - BottomPadding - itemHeight;
-            InternalChildren[i].Arrange(new Rect(x, y, itemWidth, itemHeight));
+            if (i == _bounceIndex)
+            {
+                y -= _bounceOffset;
+            }
+
+            child.Arrange(new Rect(x, y, itemWidth, itemHeight));
         }
 
         return finalSize;

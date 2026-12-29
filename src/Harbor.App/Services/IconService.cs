@@ -40,6 +40,37 @@ public sealed class IconService
             ?? LetterTile(fallbackName);
     }
 
+    /// <summary>
+    /// Windows' own Recycle Bin icon (empty or full) at 256 px, falling back to a letter tile
+    /// if the shell cannot provide it.
+    /// </summary>
+    public ImageSource GetRecycleBinIcon(bool full, string fallbackName)
+    {
+        var key = full ? "recycle:full" : "recycle:empty";
+        if (_cache.TryGetValue(key, out var cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        BitmapSource? icon = null;
+        var hicon = StockIconNative.GetRecycleBinIcon(full);
+        if (hicon != nint.Zero)
+        {
+            try
+            {
+                icon = Convert(hicon);
+            }
+            finally
+            {
+                NativeMethods.DestroyIcon(hicon);
+            }
+        }
+
+        icon ??= LetterTile(fallbackName);
+        _cache[key] = icon;
+        return icon;
+    }
+
     private static BitmapSource? Load(string path, int index)
     {
         if (!File.Exists(path))

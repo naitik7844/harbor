@@ -49,6 +49,8 @@ public sealed class ThemePalette
     public Brush DockBorder { get; init; } = Brushes.Transparent;
     public Brush DockDotActive { get; init; } = Brushes.White;
     public Brush DockDotRunning { get; init; } = Brushes.White;
+    public Brush DockSeparator { get; init; } = Brushes.Gray;
+    public Brush DockSheen { get; init; } = Brushes.Transparent;
     public Color ShadowColor { get; init; } = Colors.Black;
 }
 
@@ -290,6 +292,8 @@ public sealed class ThemeService : IDisposable
         DockBorder = Solid(0x30FFFFFF),
         DockDotActive = Solid(0xFFFFFFFF),
         DockDotRunning = Solid(0xB3FFFFFF),
+        DockSeparator = Solid(0x40FFFFFF),
+        DockSheen = acrylic ? Gradient(0x26, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };
 
@@ -326,6 +330,8 @@ public sealed class ThemeService : IDisposable
         DockBorder = Solid(0x1F000000),
         DockDotActive = Solid(0xFF1D1D1F),
         DockDotRunning = Solid(0x991D1D1F),
+        DockSeparator = Solid(0x33000000),
+        DockSheen = acrylic ? Gradient(0x80, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };
 

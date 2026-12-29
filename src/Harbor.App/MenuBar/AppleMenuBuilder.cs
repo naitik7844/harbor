@@ -4,6 +4,22 @@ using Harbor.App.Interop;
 
 namespace Harbor.App.MenuBar;
 
+/// <summary>
+/// Harbor's own shell commands surfaced in the logo menu, since the native taskbar (and the tray
+/// icon that lives on it) is hidden while Harbor runs.
+/// </summary>
+public sealed class HarborShellActions
+{
+    public required Func<bool> IsTaskbarHidden { get; init; }
+    public required Action<bool> SetTaskbarHidden { get; init; }
+    public required Func<bool> GetAutoTidyIcons { get; init; }
+    public required Action<bool> SetAutoTidyIcons { get; init; }
+    public required Action RestoreIconLayout { get; init; }
+    public required Func<bool> HasIconBackup { get; init; }
+    public required Action OpenSettingsFile { get; init; }
+    public required Action Quit { get; init; }
+}
+
 /// <summary>The menu behind the logo: real session and power actions, each confirmed when destructive.</summary>
 internal static class AppleMenuBuilder
 {
@@ -14,7 +30,8 @@ internal static class AppleMenuBuilder
         Action showAbout,
         Action openLaunchpad,
         Func<string, Task> launchSettings,
-        Func<Task> openTaskManager)
+        Func<Task> openTaskManager,
+        HarborShellActions shell)
         => new()
         {
             Id = MenuId,
@@ -24,18 +41,32 @@ internal static class AppleMenuBuilder
                 BarMenuItem.Command("About This PC", showAbout),
                 BarMenuItem.Command("Launchpad", openLaunchpad),
                 BarMenuItem.Separator(),
-                BarMenuItem.Command("System Settings…", () => _ = launchSettings("ms-settings:")),
+                BarMenuItem.Command(
+                    "Hide Windows Taskbar",
+                    () => shell.SetTaskbarHidden(!shell.IsTaskbarHidden()),
+                    isChecked: shell.IsTaskbarHidden()),
+                BarMenuItem.Command(
+                    "Tidy Desktop Icons",
+                    () => shell.SetAutoTidyIcons(!shell.GetAutoTidyIcons()),
+                    isChecked: shell.GetAutoTidyIcons()),
+                BarMenuItem.Command(
+                    "Restore Icon Layout",
+                    shell.RestoreIconLayout,
+                    isDisabled: !shell.HasIconBackup()),
+                BarMenuItem.Command("Open Settings File", shell.OpenSettingsFile),
                 BarMenuItem.Separator(),
-                BarMenuItem.Command("Force Quit…", () => _ = openTaskManager()),
+                BarMenuItem.Command("System Settings.", () => _ = launchSettings("ms-settings:")),
+                BarMenuItem.Separator(),
+                BarMenuItem.Command("Force Quit.", () => _ = openTaskManager()),
                 BarMenuItem.Separator(),
                 BarMenuItem.Command("Sleep", () => SystemActions.Sleep()),
-                BarMenuItem.Command("Restart…", () => ConfirmThen(
+                BarMenuItem.Command("Restart.", () => ConfirmThen(
                     theme,
                     "Restart this PC?",
                     "Your PC will restart immediately. Save any open work first.",
                     "Restart",
                     SystemActions.Restart)),
-                BarMenuItem.Command("Shut Down…", () => ConfirmThen(
+                BarMenuItem.Command("Shut Down.", () => ConfirmThen(
                     theme,
                     "Shut down this PC?",
                     "Your PC will shut down immediately. Save any open work first.",
@@ -43,12 +74,14 @@ internal static class AppleMenuBuilder
                     SystemActions.ShutDown)),
                 BarMenuItem.Separator(),
                 BarMenuItem.Command("Lock Screen", () => SystemActions.LockScreen(), shortcut: "Win+L"),
-                BarMenuItem.Command("Sign Out…", () => ConfirmThen(
+                BarMenuItem.Command("Sign Out.", () => ConfirmThen(
                     theme,
                     "Sign out of Windows?",
                     "All apps will close and you will be signed out.",
                     "Sign Out",
                     SystemActions.SignOut)),
+                BarMenuItem.Separator(),
+                BarMenuItem.Command("Quit Harbor", shell.Quit),
             ],
         };
 

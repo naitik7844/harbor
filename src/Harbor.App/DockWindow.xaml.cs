@@ -1,12 +1,13 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Threading;
 using Harbor.App.Controls;
+using Harbor.App.Dialogs;
 using Harbor.App.Interop;
 using Harbor.App.Services;
 using Harbor.Core;
@@ -25,6 +26,12 @@ public partial class DockWindow : Window, IDisposable
     private const double DotZone = 12;
     private const double BottomPad = 6;
     private const double TopSpare = 4;
+    private const double TooltipRoom = 36;
+    private const string TrashKey = "__trash__";
+    private const double TooltipArrowWidth = 9;
+    private const double TooltipArrowHeight = 5;
+    private const double TooltipGap = 4;
+    private const double TooltipEdge = 4;
 
     // WPF hit-tests layered windows per pixel, so the pill needs an almost invisible carrier for
     // the whole surface to be clickable above the acrylic backplate (same trick as BarPopup).
@@ -41,6 +48,8 @@ public partial class DockWindow : Window, IDisposable
     private readonly List<DockItem> _items = [];
     private readonly DockBackplateWindow _backplate;
     private readonly DropShadowEffect _shadowEffect;
+    private readonly DispatcherTimer _tooltipTimer;
+    private readonly DispatcherTimer _trashTimer;
 
     private HwndSource? _source;
     private MenuItem? _startWithWindowsItem;
@@ -51,6 +60,11 @@ public partial class DockWindow : Window, IDisposable
     private double _pillW;
     private double _pillH;
     private double _pillRadius = 22;
+    private DockItemElement? _hoveredElement;
+    private int _tooltipIndex = -1;
+    private int _bounceChildIndex = -1;
+    private double _bounceStartSeconds;
+    private bool _trashFull;
     private bool _animating;
     private bool _suppressed;
     private bool _disposed;
@@ -88,6 +102,35 @@ public partial class DockWindow : Window, IDisposable
         ShadowShape.Effect = _shadowEffect;
         _backplate = new DockBackplateWindow(theme);
 
+        _tooltipTimer = new DispatcherTimer(DispatcherPriority.Normal)
+        {
+            Interval = TimeSpan.FromMilliseconds(280),
+        };
+        _tooltipTimer.Tick += (_, _) =>
+        {
+            _tooltipTimer.Stop();
+            ShowTooltip();
+        };
+
+        // Keep the Trash icon in sync with the Recycle Bin's empty/full state while running.
+        _trashTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(2),
+        };
+        _trashTimer.Tick += (_, _) =>
+        {
+            if (_disposed || Visibility != Visibility.Visible)
+            {
+                return;
+            }
+
+            if (RecycleBinService.HasItems() != _trashFull)
+            {
+                RebuildItems(force: false);
+            }
+        };
+        _trashTimer.Start();
+
         SourceInitialized += OnSourceInitialized;
         Closed += (_, _) => Dispose();
         _tracker.Changed += OnTrackerChanged;
@@ -107,6 +150,8 @@ public partial class DockWindow : Window, IDisposable
         }
 
         _disposed = true;
+        _tooltipTimer.Stop();
+        _trashTimer.Stop();
         StopAnimation();
         _tracker.Changed -= OnTrackerChanged;
         _theme.Changed -= OnThemeChanged;
@@ -185,14 +230,24 @@ public partial class DockWindow : Window, IDisposable
         var palette = _theme.Palette;
         Pill.BorderBrush = palette.DockBorder;
         Pill.Background = palette.UseAcrylic ? HitCarrier : palette.DockOpaque;
+        PillSheen.Background = palette.DockSheen;
         _shadowEffect.Color = palette.ShadowColor;
         _shadowEffect.Opacity = palette.Theme == AppTheme.Light ? 0.26 : 0.48;
+
+        TooltipBubble.Background = palette.PopupOpaque;
+        TooltipBubble.BorderBrush = palette.PopupBorder;
+        TooltipText.Foreground = palette.TextPrimary;
+        TooltipArrow.Fill = palette.PopupOpaque;
 
         foreach (UIElement child in Strip.Children)
         {
             if (child is DockItemElement item)
             {
                 item.ApplyTheme(palette);
+            }
+            else if (child is DockSeparatorElement separator)
+            {
+                separator.ApplyTheme(palette);
             }
         }
     }
@@ -435,6 +490,15 @@ public partial class DockWindow : Window, IDisposable
             });
         }
 
+        // The Trash sits at the right end behind a hairline divider, like the macOS Dock.
+        next.Add(new DockItem
+        {
+            Key = TrashKey,
+            Name = "Recycle Bin",
+            IsTrash = true,
+            Icon = TrashIcon(),
+        });
+
         var sameShape = !force
             && next.Count == _items.Count
             && next.Select(i => i.Key).SequenceEqual(_items.Select(i => i.Key), StringComparer.OrdinalIgnoreCase);
@@ -449,14 +513,15 @@ public partial class DockWindow : Window, IDisposable
                 existing.Pin = updated.Pin;
                 existing.Group = updated.Group;
                 existing.Icon = updated.Icon;
+                existing.IsTrash = updated.IsTrash;
 
                 if (existing.Element is not null)
                 {
+                    existing.Element.Label = existing.Name;
                     existing.Element.UpdateState(
                         existing.Icon,
                         existing.Group is not null,
                         existing.Group?.ActiveWindow is not null);
-                    existing.Element.ToolTip = existing.Name;
                     existing.Element.ContextMenu = BuildItemMenu(existing);
                 }
             }
@@ -465,25 +530,29 @@ public partial class DockWindow : Window, IDisposable
             return;
         }
 
+        ClearHover();
+        StopAnimation();
         _items.Clear();
         _items.AddRange(next);
         Strip.Children.Clear();
 
         foreach (var item in _items)
         {
+            if (item.IsTrash)
+            {
+                var separator = new DockSeparatorElement();
+                separator.ApplyTheme(_theme.Palette);
+                Strip.Children.Add(separator);
+            }
+
             var element = new DockItemElement
             {
+                Label = item.Name,
                 Icon = item.Icon,
                 IsRunning = item.Group is not null,
                 IsActive = item.Group?.ActiveWindow is not null,
-                ToolTip = item.Name,
                 ContextMenu = BuildItemMenu(item),
             };
-            ToolTipService.SetInitialShowDelay(element, 350);
-            ToolTipService.SetShowDuration(element, 10000);
-            ToolTipService.SetPlacement(element, PlacementMode.Top);
-            ToolTipService.SetVerticalOffset(element, -10);
-            ToolTipService.SetHorizontalOffset(element, 0);
             element.ApplyTheme(_theme.Palette);
 
             var captured = item;
@@ -493,8 +562,7 @@ public partial class DockWindow : Window, IDisposable
             Strip.Children.Add(element);
         }
 
-        StopAnimation();
-        var count = _items.Count;
+        var count = Strip.Children.Count;
         _currentScales = new double[count];
         Array.Fill(_currentScales, DockLayout.MinScale);
         _targetScales = new double[count];
@@ -503,11 +571,24 @@ public partial class DockWindow : Window, IDisposable
         ApplyLayout(_currentScales);
     }
 
+    private ImageSource TrashIcon()
+    {
+        _trashFull = RecycleBinService.HasItems();
+        return _icons.GetRecycleBinIcon(_trashFull, "Recycle Bin");
+    }
+
     private ImageSource ResolveIcon(string? iconPath, int iconIndex, string? targetPath, string fallbackName)
         => _icons.Resolve(iconPath, iconIndex, targetPath, fallbackName);
 
     private void OnItemClicked(DockItem item)
     {
+        ClearHover();
+        if (item.IsTrash)
+        {
+            RecycleBinService.Open();
+            return;
+        }
+
         if (item.Pin is { } pin)
         {
             var group = PinMatcher.FindGroup(pin, _tracker.Groups);
@@ -517,6 +598,7 @@ public partial class DockWindow : Window, IDisposable
             }
             else
             {
+                StartBounce(item);
                 ShellLauncher.Launch(pin);
                 _tracker.Refresh();
             }
@@ -536,6 +618,7 @@ public partial class DockWindow : Window, IDisposable
 
         var offset = e.GetPosition(this).X - ActualWidth / 2.0;
         UpdateTargetScales(offset);
+        UpdateHover(e.GetPosition(Strip));
     }
 
     private void OnRootMouseLeave(object sender, MouseEventArgs e)
@@ -545,7 +628,119 @@ public partial class DockWindow : Window, IDisposable
             return;
         }
 
+        ClearHover();
         UpdateTargetScales(double.NaN);
+    }
+
+    private void UpdateHover(Point positionInStrip)
+    {
+        DockItemElement? hovered = null;
+        var hoveredIndex = -1;
+        for (var i = 0; i < Strip.Children.Count; i++)
+        {
+            if (Strip.Children[i] is not DockItemElement { ActualWidth: > 0, ActualHeight: > 0 } element)
+            {
+                continue;
+            }
+
+            var origin = element.TranslatePoint(new Point(0, 0), Strip);
+            if (positionInStrip.X >= origin.X
+                && positionInStrip.X <= origin.X + element.ActualWidth
+                && positionInStrip.Y >= origin.Y
+                && positionInStrip.Y <= origin.Y + element.ActualHeight)
+            {
+                hovered = element;
+                hoveredIndex = i;
+                break;
+            }
+        }
+
+        if (ReferenceEquals(hovered, _hoveredElement))
+        {
+            return;
+        }
+
+        _hoveredElement = hovered;
+        _tooltipIndex = hoveredIndex;
+        _tooltipTimer.Stop();
+        HideTooltip();
+        if (hovered is not null)
+        {
+            _tooltipTimer.Start();
+        }
+    }
+
+    private void ClearHover()
+    {
+        _tooltipTimer.Stop();
+        _hoveredElement = null;
+        _tooltipIndex = -1;
+        HideTooltip();
+    }
+
+    private void ShowTooltip()
+    {
+        if (_hoveredElement is null
+            || _tooltipIndex < 0
+            || _tooltipIndex >= Strip.Children.Count
+            || !ReferenceEquals(Strip.Children[_tooltipIndex], _hoveredElement)
+            || string.IsNullOrWhiteSpace(_hoveredElement.Label))
+        {
+            return;
+        }
+
+        TooltipText.Text = _hoveredElement.Label;
+        TooltipLayer.Visibility = Visibility.Visible;
+        UpdateTooltipPosition();
+    }
+
+    private void HideTooltip() => TooltipLayer.Visibility = Visibility.Collapsed;
+
+    private void UpdateTooltipPosition()
+    {
+        if (TooltipLayer.Visibility != Visibility.Visible
+            || _tooltipIndex < 0
+            || _tooltipIndex >= Strip.Children.Count
+            || Strip.Children[_tooltipIndex] is not FrameworkElement { ActualWidth: > 0, ActualHeight: > 0 } element)
+        {
+            return;
+        }
+
+        TooltipBubble.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var size = TooltipBubble.DesiredSize;
+        var origin = element.TranslatePoint(new Point(0, 0), this);
+        var centerX = origin.X + element.ActualWidth / 2.0;
+        var maxLeft = Math.Max(TooltipEdge, ActualWidth - size.Width - TooltipEdge);
+        var left = Math.Round(Math.Clamp(centerX - size.Width / 2.0, TooltipEdge, maxLeft));
+        var top = Math.Round(Math.Max(2, origin.Y - size.Height - TooltipArrowHeight - TooltipGap));
+
+        Canvas.SetLeft(TooltipBubble, left);
+        Canvas.SetTop(TooltipBubble, top);
+
+        var arrowLeft = Math.Round(Math.Clamp(
+            centerX - TooltipArrowWidth / 2.0,
+            left + 8,
+            Math.Max(left + 8, left + size.Width - TooltipArrowWidth - 8)));
+        Canvas.SetLeft(TooltipArrow, arrowLeft);
+        Canvas.SetTop(TooltipArrow, top + size.Height - 1);
+    }
+
+    private void StartBounce(DockItem item)
+    {
+        if (item.Element is null)
+        {
+            return;
+        }
+
+        var index = Strip.IndexOf(item.Element);
+        if (index < 0)
+        {
+            return;
+        }
+
+        _bounceChildIndex = index;
+        _bounceStartSeconds = Environment.TickCount64 / 1000.0;
+        StartAnimation();
     }
 
     private void UpdateTargetScales(double pointerOffset)
@@ -554,6 +749,13 @@ public partial class DockWindow : Window, IDisposable
         var bases = Strip.BaseWidths();
         var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
         var target = DockLayout.ComputeScales(bases, dock.Spacing, pointerOffset, dock.MaxScale, influence);
+        for (var i = 0; i < target.Length && i < Strip.Children.Count; i++)
+        {
+            if (DockStrip.IsSeparator(Strip.Children[i]))
+            {
+                target[i] = DockLayout.MinScale;
+            }
+        }
 
         if (_currentScales.Length != target.Length)
         {
@@ -578,6 +780,7 @@ public partial class DockWindow : Window, IDisposable
 
     private void StopAnimation()
     {
+        ResetBounce();
         if (!_animating)
         {
             return;
@@ -585,6 +788,13 @@ public partial class DockWindow : Window, IDisposable
 
         _animating = false;
         CompositionTarget.Rendering -= OnRendering;
+    }
+
+    private void ResetBounce()
+    {
+        _bounceChildIndex = -1;
+        Strip.BounceIndex = -1;
+        Strip.BounceOffset = 0;
     }
 
     private void OnRendering(object? sender, EventArgs e)
@@ -610,9 +820,27 @@ public partial class DockWindow : Window, IDisposable
             }
         }
 
+        var bouncing = false;
+        if (_bounceChildIndex >= 0)
+        {
+            var elapsed = Environment.TickCount64 / 1000.0 - _bounceStartSeconds;
+            var progress = elapsed / DockBounce.DurationSeconds;
+            if (progress >= 1.0 || progress < 0)
+            {
+                ResetBounce();
+            }
+            else
+            {
+                bouncing = true;
+                var dock = _settingsStore.Settings.Dock;
+                Strip.BounceIndex = _bounceChildIndex;
+                Strip.BounceOffset = DockBounce.Offset(progress, dock.IconSize * 0.55);
+            }
+        }
+
         ApplyLayout(_currentScales);
 
-        if (!moving)
+        if (!moving && !bouncing)
         {
             StopAnimation();
         }
@@ -620,12 +848,13 @@ public partial class DockWindow : Window, IDisposable
 
     private double[] CurrentOrUnitScales()
     {
-        if (_currentScales.Length == _items.Count)
+        var count = Strip.Children.Count;
+        if (_currentScales.Length == count)
         {
             return _currentScales;
         }
 
-        var scales = new double[_items.Count];
+        var scales = new double[count];
         for (var i = 0; i < scales.Length; i++)
         {
             scales[i] = i < _currentScales.Length ? _currentScales[i] : DockLayout.MinScale;
@@ -645,13 +874,14 @@ public partial class DockWindow : Window, IDisposable
         // The window itself stays a fixed size for the current item count so per-frame hover
         // animation only re-arranges visuals. Fully transparent pixels of the layered window
         // pass mouse input through to windows underneath, so the spare width is harmless. The
-        // side/bottom margins leave room for the soft shadow and the top spare for magnified icons.
+        // side/bottom margins leave room for the soft shadow, the top spare for magnified icons
+        // and the tooltip room for the name bubble that sits above the hovered icon.
         var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
         var maxTotal = bases.Length > 0
             ? DockLayout.MaxScaledWidth(bases, dock.Spacing, dock.MaxScale, influence)
             : 0;
         var windowWidth = Math.Max(160, maxTotal + 2 * (ShadowSide + dock.Padding) + 8);
-        var windowHeight = pillHeight + extraTop + ShadowBottom;
+        var windowHeight = pillHeight + extraTop + TooltipRoom + ShadowBottom;
 
         if (double.IsNaN(Width) || Math.Abs(Width - windowWidth) > 0.01 || Math.Abs(Height - windowHeight) > 0.01)
         {
@@ -667,6 +897,7 @@ public partial class DockWindow : Window, IDisposable
         Pill.Height = pillHeight;
         Pill.Margin = new Thickness(0, 0, 0, ShadowBottom);
         Pill.CornerRadius = new CornerRadius(dock.CornerRadius);
+        PillSheen.CornerRadius = new CornerRadius(Math.Max(0, dock.CornerRadius - 1));
 
         ShadowShape.Width = pillWidth;
         ShadowShape.Height = pillHeight;
@@ -698,6 +929,7 @@ public partial class DockWindow : Window, IDisposable
 
         UpdateLayout();
         SyncBackplate();
+        UpdateTooltipPosition();
     }
 
     /// <summary>
@@ -723,6 +955,31 @@ public partial class DockWindow : Window, IDisposable
     private ContextMenu BuildItemMenu(DockItem item)
     {
         var menu = new ContextMenu();
+
+        if (item.IsTrash)
+        {
+            AddMenuItem(menu, "Open Recycle Bin", RecycleBinService.Open);
+            var empty = new MenuItem
+            {
+                Header = "Empty Recycle Bin",
+                IsEnabled = RecycleBinService.HasItems(),
+            };
+            empty.Click += (_, _) =>
+            {
+                if (ConfirmDialog.Ask(
+                        _theme,
+                        "Empty the Recycle Bin?",
+                        "The items in the Recycle Bin will be permanently deleted.",
+                        "Empty",
+                        destructive: true))
+                {
+                    RecycleBinService.Empty();
+                    RebuildItems(force: false);
+                }
+            };
+            menu.Items.Add(empty);
+            return menu;
+        }
 
         if (item.Pin is { } pin)
         {
@@ -907,6 +1164,7 @@ public partial class DockWindow : Window, IDisposable
     {
         public string Key { get; init; } = "";
         public string Name { get; set; } = "";
+        public bool IsTrash { get; set; }
         public PinnedApp? Pin { get; set; }
         public AppWindowGroup? Group { get; set; }
         public ImageSource? Icon { get; set; }

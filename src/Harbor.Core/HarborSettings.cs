@@ -48,9 +48,9 @@ public sealed class DesktopSettings
 public sealed class TaskbarSettings
 {
     /// <summary>
-    /// Move the native Windows taskbar to the bottom edge and auto-hide it so Harbor's menu bar
-    /// owns the top edge. The previous taskbar state is backed up and restored when Harbor exits
-    /// or this is turned off (tray menu).
+    /// Hide the native Windows taskbar entirely so Harbor's menu bar owns the top edge: it is
+    /// moved to the bottom edge, auto-hidden and its window hidden. The previous taskbar state is
+    /// backed up and restored when Harbor exits or this is turned off (logo or tray menu).
     /// </summary>
     public bool AutoHideNative { get; set; } = true;
 

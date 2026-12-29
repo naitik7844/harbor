@@ -18,6 +18,9 @@ internal sealed class DockItemElement : FrameworkElement
     public bool IsRunning { get; set; }
     public bool IsActive { get; set; }
 
+    /// <summary>App name shown in the macOS-style tooltip bubble above the icon.</summary>
+    public string Label { get; set; } = "";
+
     public event EventHandler? Clicked;
 
     /// <summary>Running indicator colours follow the bar/Dock palette (dark ink on a light Dock).</summary>
