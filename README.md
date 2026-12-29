@@ -6,13 +6,13 @@ A personal, open-source macOS-style shell for Windows 11 — a magnifying dock, 
 
 ## Status
 
-**Phase 2 — Top bar, Launchpad, tray, install and auto-start** is implemented.
+**Phase 2 — Top bar, Launchpad, tray, install and auto-start** is implemented, and the top bar now carries tray-style system indicators (input language, network, volume, battery).
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Solution layout, core layout/filter logic, Dock window alongside the native taskbar, pinned + running apps, settings persistence | Done |
-| 2 | Install/uninstall scripts, Start with Windows, tray icon, second-launch handoff, top bar (launcher, active app controls, live clock), Launchpad (search, paged grid, keyboard navigation) | Done |
-| 3 | System status, settings UI | Planned |
+| 2 | Install/uninstall scripts, Start with Windows, tray icon, second-launch handoff, top bar (launcher, active app controls, system indicators, live clock), Launchpad (search, paged grid, keyboard navigation) | Done |
+| 3 | Settings UI, CPU / memory status | Planned |
 | 4 | Polish, packaging, CI hardening, publish | Planned |
 | Later (opt-in) | Hide native taskbar, classic-app menus via UI Automation, tray icon forwarding | Planned |
 
@@ -74,6 +74,12 @@ A 32 DIP dark bar at the top of the primary monitor's work area — directly und
 - **Launcher button** (left, four-square glyph) opens Launchpad.
 - **Window controls** come next, macOS-style: **close** first (leftmost, red on hover), then **minimize** and **maximize / restore**. They act on the foreground window, and the bar never takes activation, so clicking them does not pull focus away from the app.
 - **Active app** follows the controls: the foreground app's icon and its name only (`Notepad`, `Google Chrome`, `File Explorer`), not the window or tab title (`my.ini - Notepad`). The name comes from the same Start-menu catalogue entry the dock uses, falling back to the executable's friendly description, then the window title when nothing else is available.
+- **System indicators** (right, before the date) mirror the useful parts of the Windows system tray:
+  - **Input language** (`ENG IN`) shows the foreground app's keyboard layout in the same three-letter style as the tray and follows the focused control. Click it to switch to the next installed layout. Hidden when no layout is available.
+  - **Network** shows a Wi-Fi glyph when the active connection is wireless, a wired glyph for Ethernet, and a globe when disconnected. Click it to open Windows' network flyout (`ms-availablenetworks:`).
+  - **Volume** shows a speaker glyph for mute and low / medium / high level. Click toggles mute; scrolling the mouse wheel over it steps the volume up or down. The tooltip shows the current percentage.
+  - **Battery** shows a battery glyph and the percentage (`87%`), with a charging bolt while plugged in. Click it to open **Settings → System → Power & battery** (`ms-settings:powersleep`), brought to the front. Hidden on machines without a battery.
+  - The indicators refresh every second (network adapters every 5 seconds, and the language immediately when the foreground app changes) without taking focus, so the bar still never activates.
 - **Clock and date** (right) update on each minute boundary: `HH:mm` and `ddd d MMM` (for example `Tue 29 Dec`).
 - The bar hides together with the dock while a fullscreen window covers the primary monitor, and while Launchpad is open.
 
@@ -158,10 +164,11 @@ Values are clamped to sane ranges when the file is loaded. Pins created by the d
 
 ## How it works
 
-- `src/Harbor.Core` — pure logic with no Windows dependencies: magnification/arrangement math (`DockLayout`), window filtering and grouping (`WindowFilter`), pin matching (`PinMatcher`), fullscreen detection geometry (`FullscreenDetector`), Launchpad search ranking (`AppSearch`), Launchpad grid paging and navigation (`LaunchpadGrid`), top-bar clock/date and active-window state (`TopBar`), auto-start command formatting/matching (`StartupCommand`), settings JSON (`HarborSettings`). Covered by xUnit tests in `tests/Harbor.Core.Tests`.
+- `src/Harbor.Core` — pure logic with no Windows dependencies: magnification/arrangement math (`DockLayout`), window filtering and grouping (`WindowFilter`), pin matching (`PinMatcher`), fullscreen detection geometry (`FullscreenDetector`), Launchpad search ranking (`AppSearch`), Launchpad grid paging and navigation (`LaunchpadGrid`), top-bar clock/date and active-window state (`TopBar`), system-indicator formatting, bucketing, tooltips and glyphs (`SystemStatus`), auto-start command formatting/matching (`StartupCommand`), settings JSON (`HarborSettings`). Covered by xUnit tests in `tests/Harbor.Core.Tests`.
 - `src/Harbor.App` — WPF shell:
   - `DockWindow` — transparent, borderless, topmost, no-activate layered tool window positioned inside `SystemParameters.WorkArea`; a custom panel (`DockStrip`) arranges icon elements each frame while magnifying. A `WM_NCHITTEST` hook returns `HTTRANSPARENT` outside the pill so transparent pixels pass clicks through.
-  - `TopBarWindow` — a 32 DIP layered window at the top of the work area with `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, so its window buttons (close, minimize, maximize/restore, left of the app icon and name) act on the foreground window without activating the bar. It shows the active app's name resolved through the catalogue (`FindByTarget`/`FindByName`) before falling back to the tracker's friendly executable name. A `DispatcherTimer` is rescheduled to the next minute boundary; `SystemParameters.StaticPropertyChanged` repositions it when the work area changes.
+  - `TopBarWindow` — a 32 DIP layered window at the top of the work area with `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`, so its window buttons (close, minimize, maximize/restore, left of the app icon and name) and system indicators act on the foreground window without activating the bar. It shows the active app's name resolved through the catalogue (`FindForExecutable`/`FindByName`) before falling back to the tracker's friendly executable name. A `DispatcherTimer` is rescheduled to the next minute boundary, a one-second timer refreshes the system indicators, and `SystemParameters.StaticPropertyChanged` repositions it when the work area changes.
+  - `SystemStatusService` + `AudioService` — read the keyboard layout of the foreground thread's focused window (`GetGUIThreadInfo`/`GetKeyboardLayout`, switching via `WM_INPUTLANGCHANGEREQUEST`), detect Wi-Fi/Ethernet from `NetworkInterface` adapters that have a default gateway, read battery state with `GetSystemPowerStatus`, and read/toggle/step the default playback device through the Core Audio `IAudioEndpointVolume` COM interface. `ShellLauncher.BringToFront` reuses the Launchpad's attach-to-foreground technique so the Settings page opened from the battery button appears in front of other windows.
   - `LaunchpadWindow` — a full work-area topmost overlay. Tiles are drawn by a lightweight `FrameworkElement` (`LaunchpadTile`) in a `UniformGrid`; selection lives on the window, so the search box keeps keyboard focus while the window-level `PreviewKeyDown` handles arrows, paging, `Enter` and `Esc`.
   - `AppCatalogService` scans Start-menu `.lnk` files and resolves icons via `IShellLink` + `PrivateExtractIcons`/`SHGetFileInfo`; `ShellLauncher` starts apps with `Process.Start` and `UseShellExecute`.
   - `WindowTrackerService` polls top-level windows (`EnumWindows` + DWM cloaking checks) every 750 ms and after actions. It also hands foreground back to the topmost real app window if closing the active window left Windows activating Harbor's own no-activate dock or top bar, and includes window titles in its change signature so dock menus follow document/tab changes.
@@ -180,7 +187,9 @@ Values are clamped to sane ranges when the file is loaded. Pins created by the d
 - The top bar and dock both hide in fullscreen and while Launchpad is open.
 - The tray icon's position (taskbar vs. overflow flyout) is controlled by Windows, not by Harbor. Left click and double click both open Launchpad because the overflow flyout reports both clicks the same way.
 - Window controls target the actual foreground window; when the active app is closed the bar follows whichever real app Windows activates next.
-- System status (CPU, memory, battery, network) and a settings UI are not part of Phase 2.
+- The top bar's system indicators cover input language, network type, master volume of the default playback device and battery. Per-app volume, media controls, CPU / memory meters and third-party tray icons (sync, updates, overflow) are not shown; a settings UI is planned for Phase 3.
+- Network status is a simple "connected over Wi-Fi / Ethernet / not connected" indicator based on adapters with a default gateway; it does not detect captive portals or report the network name. Clicking the network button opens Windows' own flyout for details.
+- The battery button finds the Settings window by title on English Windows, or by a newly opened app frame window otherwise; on non-English Windows where Settings is already open in the background, the click still navigates it but may not raise it.
 
 ## License
 

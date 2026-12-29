@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -12,20 +14,28 @@ namespace Harbor.App;
 
 /// <summary>
 /// Slim system bar at the top of the primary monitor's work area: launcher button, window
-/// controls (close leftmost) followed by the active app's icon and name, and a live clock. It
-/// never activates, so clicking its buttons does not take focus away from the app being controlled.
+/// controls (close leftmost) followed by the active app's icon and name; on the right, tray-style
+/// system indicators (input language, network, volume, battery) and a live date/clock. It never
+/// activates, so clicking its buttons does not take focus away from the app being controlled.
 /// </summary>
 public partial class TopBarWindow : Window, IDisposable
 {
     private const double BarHeight = 32;
+    private const int NetworkPollTicks = 5;
 
     private readonly AppCatalogService _catalog;
     private readonly WindowTrackerService _tracker;
     private readonly IconService _icons;
     private readonly Action _openLaunchpad;
     private readonly DispatcherTimer _clockTimer;
+    private readonly SystemStatusService _systemStatus = new();
+    private readonly DispatcherTimer _statusTimer;
 
     private TopBarState _state = new();
+    private SystemStatusSnapshot _appliedStatus = new();
+    private nint _settingsWindow;
+    private bool _statusApplied;
+    private int _statusTicks;
     private bool _suppressed;
     private bool _disposed;
 
@@ -54,6 +64,14 @@ public partial class TopBarWindow : Window, IDisposable
         Reposition();
         UpdateActiveApp();
         RefreshVisibility();
+
+        _statusTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        _statusTimer.Tick += (_, _) => OnStatusTick();
+        RefreshSystemStatus(readNetwork: true);
+        _statusTimer.Start();
     }
 
     public void SetSuppressed(bool suppressed)
@@ -92,6 +110,8 @@ public partial class TopBarWindow : Window, IDisposable
 
         _disposed = true;
         _clockTimer.Stop();
+        _statusTimer.Stop();
+        _systemStatus.Dispose();
         _tracker.Changed -= OnTrackerChanged;
         SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
         GC.SuppressFinalize(this);
@@ -162,6 +182,209 @@ public partial class TopBarWindow : Window, IDisposable
         {
             UpdateActiveApp();
         }
+
+        // The foreground app changed, so its keyboard layout may differ: refresh the language
+        // indicator straight away instead of waiting for the next status tick.
+        RefreshSystemStatus(readNetwork: false);
+    }
+
+    private void OnStatusTick()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _statusTicks++;
+        RefreshSystemStatus(readNetwork: _statusTicks % NetworkPollTicks == 0);
+    }
+
+    private void RefreshSystemStatus(bool readNetwork)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ApplySystemStatus(_systemStatus.Read(NativeMethods.GetForegroundWindow(), readNetwork));
+    }
+
+    private void ApplySystemStatus(SystemStatusSnapshot status)
+    {
+        var previous = _appliedStatus;
+        var first = !_statusApplied;
+
+        if (first || !string.Equals(status.InputLanguage, previous.InputLanguage, StringComparison.Ordinal))
+        {
+            LanguageText.Text = status.InputLanguage;
+            LanguageButton.Visibility = status.InputLanguage.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            LanguageButton.ToolTip = SystemStatus.DescribeInputLanguage(status.InputLanguage, _systemStatus.CanSwitchInputLanguage);
+        }
+
+        if (first || status.Network != previous.Network)
+        {
+            WifiGlyph.Text = status.Network switch
+            {
+                NetworkKind.Wifi => "\uE701",
+                NetworkKind.Ethernet => "\uE839",
+                _ => "\uE774",
+            };
+            WifiButton.ToolTip = SystemStatus.DescribeNetwork(status.Network);
+        }
+
+        if (first || status.HasAudio != previous.HasAudio || status.VolumePercent != previous.VolumePercent || status.Muted != previous.Muted)
+        {
+            VolumeButton.Visibility = status.HasAudio ? Visibility.Visible : Visibility.Collapsed;
+            if (status.HasAudio)
+            {
+                VolumeGlyph.Text = SystemStatus.VolumeGlyph(SystemStatus.VolumeIcon(status.VolumePercent, status.Muted));
+                VolumeButton.ToolTip = SystemStatus.DescribeVolume(status.VolumePercent, status.Muted);
+            }
+        }
+
+        if (first || status.HasBattery != previous.HasBattery || status.BatteryPercent != previous.BatteryPercent
+            || status.Charging != previous.Charging || status.OnAcPower != previous.OnAcPower)
+        {
+            BatteryButton.Visibility = status.HasBattery ? Visibility.Visible : Visibility.Collapsed;
+            if (status.HasBattery)
+            {
+                BatteryGlyph.Text = SystemStatus.BatteryGlyph(SystemStatus.BatteryIcon(status.BatteryPercent, status.Charging, true));
+                BatteryText.Text = SystemStatus.FormatBattery(status.BatteryPercent, true);
+                BatteryText.Visibility = BatteryText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                BatteryButton.ToolTip = SystemStatus.DescribeBattery(status.BatteryPercent, status.Charging, status.OnAcPower, true);
+            }
+        }
+
+        _appliedStatus = status;
+        _statusApplied = true;
+    }
+
+    private void OnLanguageClick(object sender, RoutedEventArgs e)
+    {
+        _systemStatus.SwitchInputLanguage(NativeMethods.GetForegroundWindow());
+
+        // The target app applies the change asynchronously; read it back shortly after.
+        var settle = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(300),
+        };
+        settle.Tick += (_, _) =>
+        {
+            settle.Stop();
+            RefreshSystemStatus(readNetwork: false);
+        };
+        settle.Start();
+    }
+
+    private void OnWifiClick(object sender, RoutedEventArgs e)
+        => ShellLauncher.Launch("ms-availablenetworks:", null, null);
+
+    private void OnVolumeClick(object sender, RoutedEventArgs e)
+    {
+        _systemStatus.ToggleMute();
+        RefreshSystemStatus(readNetwork: false);
+    }
+
+    private void OnVolumeWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Delta != 0)
+        {
+            _systemStatus.StepVolume(e.Delta > 0);
+            RefreshSystemStatus(readNetwork: false);
+        }
+
+        e.Handled = true;
+    }
+
+    private async void OnBatteryClick(object sender, RoutedEventArgs e)
+    {
+        var known = _settingsWindow != nint.Zero && NativeMethods.IsWindow(_settingsWindow) && IsFrameWindow(_settingsWindow)
+            ? _settingsWindow
+            : nint.Zero;
+        var before = CaptureFrameWindows();
+        ShellLauncher.Launch("ms-settings:powersleep", null, null);
+
+        // Settings usually opens behind this non-activating bar, so bring its window forward once
+        // it appears: a newly shown ApplicationFrameWindow is the Settings window, and when
+        // Settings was already open we reuse the known window (or the one titled "Settings").
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            await Task.Delay(150);
+            if (_disposed)
+            {
+                return;
+            }
+
+            var hwnd = known != nint.Zero && NativeMethods.IsWindow(known) && NativeMethods.IsWindowVisible(known)
+                ? known
+                : FindSettingsWindow(before);
+            if (hwnd != nint.Zero)
+            {
+                _settingsWindow = hwnd;
+                ShellLauncher.BringToFront(hwnd);
+                return;
+            }
+        }
+    }
+
+    private static HashSet<nint> CaptureFrameWindows()
+    {
+        var handles = new HashSet<nint>();
+        NativeMethods.EnumWindows((hwnd, _) =>
+        {
+            if (IsFrameWindow(hwnd))
+            {
+                handles.Add(hwnd);
+            }
+
+            return true;
+        }, nint.Zero);
+        return handles;
+    }
+
+    private static bool IsFrameWindow(nint hwnd)
+    {
+        if (!NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsCloaked(hwnd))
+        {
+            return false;
+        }
+
+        var name = new StringBuilder(64);
+        return NativeMethods.GetClassName(hwnd, name, name.Capacity) > 0
+            && string.Equals(name.ToString(), "ApplicationFrameWindow", StringComparison.Ordinal);
+    }
+
+    private static string WindowTitle(nint hwnd)
+    {
+        var title = new StringBuilder(256);
+        NativeMethods.GetWindowText(hwnd, title, title.Capacity);
+        return title.ToString();
+    }
+
+    private static nint FindSettingsWindow(HashSet<nint> before)
+    {
+        nint byTitle = nint.Zero;
+        nint byNew = nint.Zero;
+        NativeMethods.EnumWindows((hwnd, _) =>
+        {
+            if (!IsFrameWindow(hwnd))
+            {
+                return true;
+            }
+
+            if (string.Equals(WindowTitle(hwnd), "Settings", StringComparison.OrdinalIgnoreCase))
+            {
+                byTitle = hwnd;
+            }
+            else if (!before.Contains(hwnd) && byNew == nint.Zero)
+            {
+                byNew = hwnd;
+            }
+
+            return true;
+        }, nint.Zero);
+
+        return byTitle != nint.Zero ? byTitle : byNew;
     }
 
     private void UpdateActiveApp()
