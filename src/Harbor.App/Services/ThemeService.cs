@@ -1,0 +1,278 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using Microsoft.Win32;
+
+namespace Harbor.App.Services;
+
+public enum AppTheme
+{
+    Dark,
+    Light,
+}
+
+/// <summary>Theme-dependent colours and tints shared by the menu bar and its popups.</summary>
+public sealed class ThemePalette
+{
+    public AppTheme Theme { get; init; }
+    public bool UseAcrylic { get; init; }
+    public Color AccentColor { get; init; }
+
+    /// <summary>ABGR tint passed to the acrylic backdrop for the bar and for popups.</summary>
+    public uint BarTint { get; init; }
+    public uint PopupTint { get; init; }
+
+    public Brush Accent { get; init; } = Brushes.DodgerBlue;
+    public Brush BarOverlay { get; init; } = Brushes.Transparent;
+    public Brush BarOpaque { get; init; } = Brushes.Black;
+    public Brush BarBorder { get; init; } = Brushes.Transparent;
+    public Brush TextPrimary { get; init; } = Brushes.White;
+    public Brush TextSecondary { get; init; } = Brushes.White;
+    public Brush TextDisabled { get; init; } = Brushes.Gray;
+    public Brush Hover { get; init; } = Brushes.Transparent;
+    public Brush Pressed { get; init; } = Brushes.Transparent;
+    public Brush Active { get; init; } = Brushes.Transparent;
+    public Brush PopupOpaque { get; init; } = Brushes.Black;
+    public Brush PopupBorder { get; init; } = Brushes.Transparent;
+    public Brush PopupSeparator { get; init; } = Brushes.Transparent;
+    public Brush PopupMuted { get; init; } = Brushes.Gray;
+    public Brush SwitchOff { get; init; } = Brushes.Gray;
+    public Brush SwitchThumb { get; init; } = Brushes.White;
+    public Brush Track { get; init; } = Brushes.Gray;
+    public Brush TileBackground { get; init; } = Brushes.Transparent;
+    public Brush TileHover { get; init; } = Brushes.Transparent;
+    public Brush DialogBackground { get; init; } = Brushes.Black;
+    public Brush Danger { get; init; } = Brushes.Red;
+    public Color ShadowColor { get; init; } = Colors.Black;
+}
+
+/// <summary>
+/// Tracks the Windows app theme (light/dark), "Transparency effects" and accent colour, and
+/// exposes a ready-made palette. Listens for immersive colour and DWM colourisation changes.
+/// </summary>
+public sealed class ThemeService : IDisposable
+{
+    private const int WmSettingChange = 0x001A;
+    private const int WmThemeChanged = 0x031A;
+    private const int WmDwmColorizationColorChanged = 0x0320;
+
+    private readonly HwndSource _source;
+    private bool _disposed;
+
+    public ThemeService()
+    {
+        Palette = Load();
+        // A hidden top-level window (not HWND_MESSAGE) so it receives broadcast theme changes.
+        var parameters = new HwndSourceParameters("HarborThemeWatcher")
+        {
+            WindowStyle = 0,
+            Width = 0,
+            Height = 0,
+        };
+        _source = new HwndSource(parameters);
+        _source.AddHook(WndProc);
+    }
+
+    public ThemePalette Palette { get; private set; }
+
+    public event Action? Changed;
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _source.RemoveHook(WndProc);
+        _source.Dispose();
+    }
+
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        var reload = false;
+        if (msg == WmDwmColorizationColorChanged || msg == WmThemeChanged)
+        {
+            reload = true;
+        }
+        else if (msg == WmSettingChange)
+        {
+            var area = lParam != 0 ? Marshal.PtrToStringUni(lParam) ?? "" : "";
+            reload = area.Length == 0
+                || area.Equals("ImmersiveColorSet", StringComparison.OrdinalIgnoreCase)
+                || area.Equals("WindowsThemeElement", StringComparison.OrdinalIgnoreCase)
+                || area.Equals("Policy", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (reload)
+        {
+            Reload();
+        }
+
+        return nint.Zero;
+    }
+
+    private void Reload()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var next = Load();
+        if (SameLook(Palette, next))
+        {
+            Palette = next;
+            return;
+        }
+
+        Palette = next;
+        Changed?.Invoke();
+    }
+
+    private static bool SameLook(ThemePalette a, ThemePalette b)
+        => a.Theme == b.Theme && a.UseAcrylic == b.UseAcrylic && a.AccentColor == b.AccentColor;
+
+    public static ThemePalette Load()
+    {
+        var dark = true;
+        var transparency = true;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            if (key is not null)
+            {
+                var appsLight = key.GetValue("AppsUseLightTheme");
+                if (appsLight is int light)
+                {
+                    dark = light == 0;
+                }
+
+                var enabled = key.GetValue("EnableTransparency");
+                if (enabled is int t)
+                {
+                    transparency = t != 0;
+                }
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        var accent = ReadAccent() ?? (dark ? Color.FromRgb(0x0A, 0x84, 0xFF) : Color.FromRgb(0x00, 0x78, 0xD4));
+        return dark ? BuildDark(accent, transparency) : BuildLight(accent, transparency);
+    }
+
+    private static Color? ReadAccent()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\DWM");
+            if (key?.GetValue("AccentColor") is int value)
+            {
+                // AccentColor is stored as 0xAABBGGRR.
+                var r = (byte)(value & 0xFF);
+                var g = (byte)((value >> 8) & 0xFF);
+                var b = (byte)((value >> 16) & 0xFF);
+                return Color.FromRgb(r, g, b);
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        return null;
+    }
+
+    private static ThemePalette BuildDark(Color accent, bool acrylic) => new()
+    {
+        Theme = AppTheme.Dark,
+        UseAcrylic = acrylic,
+        AccentColor = accent,
+        Accent = Solid(accent),
+        BarTint = acrylic ? 0xB81E1E20 : 0xFF26262A,
+        PopupTint = acrylic ? 0xD61C1C1E : 0xFF1E1E21,
+        BarOverlay = acrylic ? Gradient(0x12, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Solid(0xFF26262A),
+        BarOpaque = Solid(0xFF26262A),
+        BarBorder = Solid(0x1FFFFFFF),
+        TextPrimary = Solid(0xFFF5F5F7),
+        TextSecondary = Solid(0xB3F5F5F7),
+        TextDisabled = Solid(0x66F5F5F7),
+        Hover = Solid(0x24FFFFFF),
+        Pressed = Solid(0x3BFFFFFF),
+        Active = Solid(0x30FFFFFF),
+        PopupOpaque = Solid(0xFF1E1E21),
+        PopupBorder = Solid(0x29FFFFFF),
+        PopupSeparator = Solid(0x26FFFFFF),
+        PopupMuted = Solid(0x99F5F5F7),
+        SwitchOff = Solid(0x598E8E93),
+        SwitchThumb = Solid(0xFFFFFFFF),
+        Track = Solid(0x33FFFFFF),
+        TileBackground = Solid(0x14FFFFFF),
+        TileHover = Solid(0x1FFFFFFF),
+        DialogBackground = Solid(0xFF242428),
+        Danger = Solid(0xFFFF453A),
+        ShadowColor = Colors.Black,
+    };
+
+    private static ThemePalette BuildLight(Color accent, bool acrylic) => new()
+    {
+        Theme = AppTheme.Light,
+        UseAcrylic = acrylic,
+        AccentColor = accent,
+        Accent = Solid(accent),
+        BarTint = acrylic ? 0xB8F2F2F5 : 0xFFECECEF,
+        PopupTint = acrylic ? 0xDAF4F4F7 : 0xFFF7F7F9,
+        BarOverlay = acrylic ? Gradient(0x4D, 0xFF, 0xFF, 0xFF, 0x14, 0xFF, 0xFF, 0xFF) : Solid(0xFFECECEF),
+        BarOpaque = Solid(0xFFECECEF),
+        BarBorder = Solid(0x17000000),
+        TextPrimary = Solid(0xFF1D1D1F),
+        TextSecondary = Solid(0x991D1D1F),
+        TextDisabled = Solid(0x4D1D1D1F),
+        Hover = Solid(0x17000000),
+        Pressed = Solid(0x29000000),
+        Active = Solid(0x21000000),
+        PopupOpaque = Solid(0xFFF7F7F9),
+        PopupBorder = Solid(0x1F000000),
+        PopupSeparator = Solid(0x1A000000),
+        PopupMuted = Solid(0x991D1D1F),
+        SwitchOff = Solid(0x598E8E93),
+        SwitchThumb = Solid(0xFFFFFFFF),
+        Track = Solid(0x26000000),
+        TileBackground = Solid(0x0F000000),
+        TileHover = Solid(0x1A000000),
+        DialogBackground = Solid(0xFFF5F5F7),
+        Danger = Solid(0xFFD70015),
+        ShadowColor = Colors.Black,
+    };
+
+    private static SolidColorBrush Solid(uint argb)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(
+            (byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static SolidColorBrush Solid(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
+    private static LinearGradientBrush Gradient(byte a1, byte r1, byte g1, byte b1, byte a2, byte r2, byte g2, byte b2)
+    {
+        var brush = new LinearGradientBrush
+        {
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
+        };
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(a1, r1, g1, b1), 0));
+        brush.GradientStops.Add(new GradientStop(Color.FromArgb(a2, r2, g2, b2), 1));
+        brush.Freeze();
+        return brush;
+    }
+}

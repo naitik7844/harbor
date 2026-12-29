@@ -115,6 +115,16 @@ internal static class NativeMethods
     public const int WM_NCHITTEST = 0x0084;
     public const int HTTRANSPARENT = -1;
 
+    public static readonly nint HWND_TOPMOST = -1;
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_SHOWWINDOW = 0x0040;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     public const uint SHGFI_ICON = 0x000000100;

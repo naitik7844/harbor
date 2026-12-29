@@ -16,6 +16,7 @@ public partial class App : Application
     private volatile bool _exiting;
 
     private SettingsStore? _settingsStore;
+    private ThemeService? _theme;
     private AppCatalogService? _catalog;
     private WindowTrackerService? _tracker;
     private IconService? _icons;
@@ -47,6 +48,7 @@ public partial class App : Application
         try
         {
             _settingsStore = new SettingsStore();
+            _theme = new ThemeService();
             _catalog = new AppCatalogService();
             _catalog.Load();
 
@@ -72,7 +74,7 @@ public partial class App : Application
                 OpenLaunchpad,
                 () => _settingsStore.Settings.General.StartWithWindows,
                 SetStartWithWindows);
-            _bar = new TopBarWindow(_settingsStore, _catalog, _tracker, _icons, OpenLaunchpad);
+            _bar = new TopBarWindow(_settingsStore, _catalog, _tracker, _icons, _theme, OpenLaunchpad);
             _launchpad = new LaunchpadWindow(_catalog, _tracker, _icons);
             _launchpad.Dismissed += OnLaunchpadDismissed;
 
@@ -110,11 +112,11 @@ public partial class App : Application
         }
 
         _dock?.SetSuppressed(true);
-        _bar?.SetSuppressed(true);
 
         try
         {
             _launchpad.ShowOverlay(_catalog, _settingsStore.Settings.Launcher);
+            _bar?.SetLaunchpadOpen(true);
             Log.Info("Launchpad opened.");
         }
         catch (Exception ex)
@@ -127,7 +129,7 @@ public partial class App : Application
     private void OnLaunchpadDismissed()
     {
         _dock?.SetSuppressed(false);
-        _bar?.SetSuppressed(false);
+        _bar?.SetLaunchpadOpen(false);
         _tracker?.RequestRefresh();
     }
 
@@ -279,6 +281,7 @@ public partial class App : Application
         _tray?.Dispose();
         _launchpad?.Dispose();
         _bar?.Dispose();
+        _theme?.Dispose();
         _dock?.Dispose();
         _tracker?.Stop();
         _activateEvent?.Dispose();
