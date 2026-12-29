@@ -6,7 +6,7 @@ A personal, open-source macOS-style shell for Windows 11 - a translucent menu ba
 
 ## Status
 
-**Version 0.5.3** - the slim Dock release: the Dock is restyled after the macOS reference with a low-profile, blue-tinted translucent glass pill (32 DIP icons, 12 DIP corners, hairline dividers and a small bottom margin), and it gains fixed **Finder** and **Launcher** icons at the left end - Finder opens or activates File Explorer windows, Launcher opens Launchpad. Old Dock presets migrate once; custom geometry is preserved.
+**Version 0.5.4** - the polished Dock release: the Dock now keeps a long, balanced silhouette (minimum 480 DIP glass pill with airy spacing and padding), smoother frame-rate independent magnification, fade/slide tooltips and press feedback, while fixing stale hover/tooltip state when a context menu opens or the Dock hides. It keeps the blue-tinted translucent glass, fixed **Finder** and **Launcher** icons, and one-time preset migration.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -22,6 +22,7 @@ A personal, open-source macOS-style shell for Windows 11 - a translucent menu ba
 | 10 | Dock refinement: acrylic backplate, soft shadow, themed border, running dots and placement above the work area | Done |
 | 11 | Hide the native taskbar window completely (watchdog, logo-menu recovery), macOS-style Dock (Trash + divider, tooltip bubbles, launch bounce, glass sheen) | Done |
 | 12 | Slim macOS-style Dock matching the reference height, blue-tinted translucent glass, fixed Finder and Launcher icons, preset migration | Done |
+| 13 | Longer balanced Dock pill (`dock.minWidth`), frame-rate independent magnification, tooltip fade/slide, press feedback and hover-state bug fixes | Done |
 | Later (opt-in) | Settings UI, CPU / memory and media tiles, tray icon forwarding | Planned |
 
 Everything targets the primary monitor, and the Windows key is never hooked.
@@ -178,9 +179,10 @@ On startup (when `taskbar.autoHideNative` is true, the default) Harbor hides the
 - **Glass pill** - the pill is a slim, low-profile blue-tinted glass bar: the acrylic blur and tint live in a separate pill-sized, click-through, no-activate topmost backplate window directly under the Dock, clipped to the rounded outline (via a rounded window region) without blurring the icons. The Dock window above draws the icons, a 1 DIP themed hairline border, a soft top-lit glass sheen and a soft shadow ring around the pill (the pill's interior is clipped out of the shadow so the glass stays crisp). With Windows transparency effects off, the Dock paints an opaque themed pill instead and hides the backplate. Both themes have their own Dock tint, border, sheen, shadow strength and running-dot colours.
 - **Finder and Launcher** - fixed at the left end like macOS and drawn with built-in vector icons. **Finder** is the Dock's File Explorer entry: it shows the running dot when Explorer windows exist, activates/cycles them (or opens a new window with a launch bounce when none is open), and its context menu offers **Open new Finder window**, **Close window** and **Close all windows**. **Launcher** opens Launchpad (also available from its context menu). An old `builtin:explorer` pin is hidden from the row so File Explorer never appears twice.
 - **Divider and Trash** - a hairline divider separates the apps from the Trash at the right end, like macOS. The Trash shows Windows' own Recycle Bin icon (empty or full, read from the shell's icon registration at 256 px and refreshed every couple of seconds). Left-click opens the Recycle Bin; right-click offers **Open Recycle Bin** and **Empty Recycle Bin** (confirmed with Harbor's themed dialog and cleared through the shell without Explorer's own confirmation).
-- **Magnification** - hovering the dock grows icons with a cosine falloff; the pill widens and stays centred, and the glass backplate follows the pill every frame.
-- **Tooltip bubble** - hovering an icon for about 280 ms shows a macOS-style rounded name bubble with a small pointer above the icon, drawn inside the Dock's own layered window. It follows the hovered icon while the row magnifies, does not take clicks, and follows the light/dark palette.
-- **Launch bounce** - clicking a pinned app that is not running makes its icon hop twice on a decaying curve (`DockBounce`) while the app starts.
+- **Magnification** - hovering the dock grows icons with a cosine falloff; the pill widens and stays centred, and the glass backplate follows the pill every frame. The easing is time-based (`DockMotion`), so the settle speed is identical at 60 Hz, 120 Hz and 144 Hz, and pressing an icon gives a small inward press cue.
+- **Tooltip bubble** - hovering an icon for about 280 ms shows a macOS-style rounded name bubble with a small pointer above the icon, drawn inside the Dock's own layered window with a quick fade and upward slide. It follows the hovered icon while the row magnifies, does not take clicks, and follows the light/dark palette. Opening a context menu or hiding the Dock clears the tooltip and returns the row to rest.
+- **Launch bounce** - clicking a pinned app or Finder that is not running makes its icon hop twice on a decaying curve (`DockBounce`) while the app starts.
+- **Balanced length** - the pill has a configurable minimum width (`dock.minWidth`, default 480 DIP) so it keeps a long, professional silhouette; when fewer icons are present the gaps open up gently (capped) instead of leaving a short pill.
 - **Left-click a pinned app** - launches it if it is not running; brings it forward if it is; minimises it when it is already the active app with one window; cycles windows when the app has several.
 - **Left-click an unpinned running app** - same activation behaviour. The app stays unpinned until you choose **Pin to Dock**; it disappears from the dock when its last window closes.
 - **Running indicator** - a dot under the icon marks a running app; the dot is brighter for the active window.
@@ -232,15 +234,16 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
     "showWindowTrafficLights": true
   },
   "dock": {
-    "styleVersion": 3,
+    "styleVersion": 4,
     "iconSize": 32,
     "maxScale": 1.55,
-    "spacing": 6,
-    "padding": 7,
+    "spacing": 10,
+    "padding": 12,
     "cornerRadius": 12,
     "bottomMargin": 2,
     "influenceRadiusMultiplier": 2.2,
-    "hideOnFullscreen": true
+    "hideOnFullscreen": true,
+    "minWidth": 480
   },
   "launcher": {
     "iconSize": 72,
@@ -260,13 +263,13 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
 - `launcher.iconSize` (48-128 DIP) and `launcher.columns` (3-12) size the Launchpad grid.
 - `launcher.blurBackdrop` - when `true` the dark scrim is a little more translucent so the desktop shows through; when `false` it is nearly opaque. It is a scrim, not a real blur (see Known limitations).
 - `desktop.autoTidyIcons` - tidy the desktop icons on startup and after display/work-area changes (default `true`). Files without a `desktop` section inherit `true`. **Restore Icon Layout** sets it to `false`.
-- `dock` geometry - the default layout is a slim macOS-style pill that sits almost on the bottom edge: 32 DIP icons (about 41 DIP pill height), 6 DIP spacing, 7 DIP side padding, 12 DIP corners, 1.55 hover scale and a 2 DIP bottom margin, with tight vertical padding and a small running-dot strip. Settings files written before `dock.styleVersion` existed keep custom values, while a file still carrying either old default preset (52 icons / 10 spacing / 10 padding / 22 radius / 8 margin, or 44 icons / 8 spacing / 8 padding / 18 radius / 4 margin) is migrated once to the current defaults; custom geometry is preserved. `pinnedApps` work as in Phase 1; File Explorer is built into the Dock as **Finder**.
+- `dock` geometry - the default layout is a slim, long macOS-style pill that sits almost on the bottom edge: 32 DIP icons (about 41 DIP pill height), 10 DIP base spacing, 12 DIP side padding, 12 DIP corners, 1.55 hover scale, a 2 DIP bottom margin and a 480 DIP minimum pill width (`minWidth`; 0 fits content), with tight vertical padding and a small running-dot strip. `minWidth` opens the gaps between icons (up to base spacing + 8 DIP) before leaving side room, so the row stays balanced. Settings files written before `dock.styleVersion` existed keep custom values, while a file still carrying an old default preset (52 icons / 10 spacing / 10 padding / 22 radius / 8 margin, 44 icons / 8 spacing / 8 padding / 18 radius / 4 margin, or 32 icons / 6 spacing / 7 padding / 12 radius / 2 margin) is migrated once to the current defaults; custom geometry is preserved. `pinnedApps` work as in Phase 1; File Explorer is built into the Dock as **Finder**.
 
 Values are clamped to sane ranges when the file is loaded. Pins created by the dock (for example via **Pin to Dock**) are saved here; edit the file and restart Harbor to change geometry or Launchpad options. Changes made through the menus are written immediately. The menu bar always follows the Windows light/dark theme and does not need an entry here.
 
 ## How it works
 
-- `src/Harbor.Core` - pure logic with no Windows dependencies: magnification/arrangement math (`DockLayout`), launch-bounce curve (`DockBounce`), desktop icon grid planning (`DesktopIconLayout`, `GridRect`, `IconCell`), window filtering and grouping (`WindowFilter`), pin matching (`PinMatcher`), fullscreen detection geometry (`FullscreenDetector`), Launchpad search ranking (`AppSearch`), Launchpad grid paging and navigation (`LaunchpadGrid`), top-bar clock/date and active-window state (`TopBar`), system-indicator formatting, bucketing, tooltips and glyphs (`SystemStatus`), menu profile selection (`AppMenuProfiles`), traffic-light eligibility rules (`TrafficLightPolicy`), auto-start command formatting/matching (`StartupCommand`), settings JSON (`HarborSettings`). Covered by xUnit tests in `tests/Harbor.Core.Tests`.
+- `src/Harbor.Core` - pure logic with no Windows dependencies: magnification/arrangement math (`DockLayout`), Dock motion easing (`DockMotion`), launch-bounce curve (`DockBounce`), desktop icon grid planning (`DesktopIconLayout`, `GridRect`, `IconCell`), window filtering and grouping (`WindowFilter`), pin matching (`PinMatcher`), fullscreen detection geometry (`FullscreenDetector`), Launchpad search ranking (`AppSearch`), Launchpad grid paging and navigation (`LaunchpadGrid`), top-bar clock/date and active-window state (`TopBar`), system-indicator formatting, bucketing, tooltips and glyphs (`SystemStatus`), menu profile selection (`AppMenuProfiles`), traffic-light eligibility rules (`TrafficLightPolicy`), auto-start command formatting/matching (`StartupCommand`), settings JSON (`HarborSettings`). Covered by xUnit tests in `tests/Harbor.Core.Tests`.
 - `src/Harbor.App` - WPF shell:
   - `TopBarWindow` - the 30 DIP layered menu bar (`WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE`) at the top edge. It claims the top strip as an AppBar (`AppBarNative`), owns the left menu buttons and right indicators, opens the shared menu popup (`BarMenuPopup`) and panel popup (`BarPopup`), and repaints its indicators from the shared `SystemStatusService` snapshot on timer/power/theme events. `IsOverlaySuppressed` tells the traffic-light overlay when a Harbor surface is open.
   - `MenuBar/` - `BarPopup` is the acrylic popup engine: an exact-card layered window with rounded region (`BackdropNative.ApplyRoundedRegion`), a separate click-through shadow window (`BarShadowWindow`), fade/slide animations, anchor alignment, `Refit` while content changes size, press-exempt anchors, and a 45 ms dismissal poll for `Esc`, outside presses and deactivation. `BarMenuPopup` + `MenuListView` render menu items (glyphs, shortcuts, checkmarks, radio dots, submenus, disabled rows, hover tracking); `AppleMenuBuilder` / `CuratedMenus` / `LiveMenuReader` / `DesktopShellMenu` supply the items (`DesktopShellMenu` reads the desktop's real `IContextMenu` asynchronously and falls back to Refresh / Open File Explorer / About Harbor). `WindowCommands` posts window commands and sends verified shortcuts to the foreground app. `ControlCenterPanel`, `WifiPanel`, `BluetoothPanel`, `VolumePanel` and `BatteryPanel` are code-built panels over shared `PanelUi` helpers, driven by `PanelState`. `TrafficLightsWindow` is the foreground-window overlay described above.

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using Harbor.App.Controls;
@@ -68,6 +69,7 @@ public partial class DockWindow : Window, IDisposable
     private int _tooltipIndex = -1;
     private int _bounceChildIndex = -1;
     private double _bounceStartSeconds;
+    private double _lastFrameSeconds = double.NaN;
     private bool _trashFull;
     private bool _animating;
     private bool _suppressed;
@@ -140,6 +142,7 @@ public partial class DockWindow : Window, IDisposable
         _tracker.Changed += OnTrackerChanged;
         _theme.Changed += OnThemeChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
+        ContextMenuOpening += OnContextMenuOpening;
         ContextMenu = BuildBackgroundMenu();
 
         ApplyTheme();
@@ -396,7 +399,9 @@ public partial class DockWindow : Window, IDisposable
         var hide = _tracker.IsFullscreen || _suppressed;
         if (hide)
         {
-            StopAnimation();
+            // Do not leave the row half-magnified or a tooltip armed while the Dock is hidden
+            // (fullscreen app, Launchpad opened from the tray or logo menu).
+            ResetHoverState();
         }
 
         var target = hide ? Visibility.Hidden : Visibility.Visible;
@@ -691,6 +696,41 @@ public partial class DockWindow : Window, IDisposable
         UpdateTargetScales(double.NaN);
     }
 
+    private void OnContextMenuOpening(object? sender, ContextMenuEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Right-clicking an icon or the pill must not leave the name bubble floating over the
+        // menu or the row stuck in its magnified pose.
+        ClearHover();
+        UpdateTargetScales(double.NaN);
+    }
+
+    private void ResetHoverState()
+    {
+        ClearHover();
+        ResetBounce();
+        for (var i = 0; i < _currentScales.Length; i++)
+        {
+            _currentScales[i] = DockLayout.MinScale;
+        }
+
+        for (var i = 0; i < _targetScales.Length; i++)
+        {
+            _targetScales[i] = DockLayout.MinScale;
+        }
+
+        StopAnimation();
+        if (Strip.Children.Count > 0)
+        {
+            Strip.Scales = _currentScales;
+            ApplyLayout(_currentScales);
+        }
+    }
+
     private void UpdateHover(Point positionInStrip)
     {
         DockItemElement? hovered = null;
@@ -751,9 +791,22 @@ public partial class DockWindow : Window, IDisposable
         TooltipText.Text = _hoveredElement.Label;
         TooltipLayer.Visibility = Visibility.Visible;
         UpdateTooltipPosition();
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        TooltipLayer.BeginAnimation(
+            OpacityProperty,
+            new DoubleAnimation(1, TimeSpan.FromMilliseconds(130)) { EasingFunction = ease });
+        TooltipShift.BeginAnimation(
+            TranslateTransform.YProperty,
+            new DoubleAnimation(0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
     }
 
-    private void HideTooltip() => TooltipLayer.Visibility = Visibility.Collapsed;
+    private void HideTooltip()
+    {
+        TooltipLayer.BeginAnimation(OpacityProperty, null);
+        TooltipShift.BeginAnimation(TranslateTransform.YProperty, null);
+        TooltipLayer.Visibility = Visibility.Collapsed;
+    }
 
     private void UpdateTooltipPosition()
     {
@@ -806,8 +859,9 @@ public partial class DockWindow : Window, IDisposable
     {
         var dock = _settingsStore.Settings.Dock;
         var bases = Strip.BaseWidths();
+        var spacing = EffectiveSpacing(bases);
         var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
-        var target = DockLayout.ComputeScales(bases, dock.Spacing, pointerOffset, dock.MaxScale, influence);
+        var target = DockLayout.ComputeScales(bases, spacing, pointerOffset, dock.MaxScale, influence);
         for (var i = 0; i < target.Length && i < Strip.Children.Count; i++)
         {
             if (DockStrip.IsSeparator(Strip.Children[i]))
@@ -834,6 +888,7 @@ public partial class DockWindow : Window, IDisposable
         }
 
         _animating = true;
+        _lastFrameSeconds = double.NaN;
         CompositionTarget.Rendering += OnRendering;
     }
 
@@ -846,6 +901,7 @@ public partial class DockWindow : Window, IDisposable
         }
 
         _animating = false;
+        _lastFrameSeconds = double.NaN;
         CompositionTarget.Rendering -= OnRendering;
     }
 
@@ -864,19 +920,25 @@ public partial class DockWindow : Window, IDisposable
             return;
         }
 
+        var now = e is RenderingEventArgs args
+            ? args.RenderingTime.TotalSeconds
+            : Environment.TickCount64 / 1000.0;
+        var deltaSeconds = double.IsNaN(_lastFrameSeconds)
+            ? 1.0 / 60.0
+            : Math.Clamp(now - _lastFrameSeconds, 0.001, 0.05);
+        _lastFrameSeconds = now;
+
         var moving = false;
         for (var i = 0; i < _currentScales.Length; i++)
         {
-            var diff = _targetScales[i] - _currentScales[i];
-            if (Math.Abs(diff) > 0.0015)
-            {
-                _currentScales[i] += diff * 0.32;
-                moving = true;
-            }
-            else
+            if (DockMotion.IsSettled(_currentScales[i], _targetScales[i]))
             {
                 _currentScales[i] = _targetScales[i];
+                continue;
             }
+
+            _currentScales[i] = DockMotion.Step(_currentScales[i], _targetScales[i], deltaSeconds);
+            moving = true;
         }
 
         var bouncing = false;
@@ -893,7 +955,7 @@ public partial class DockWindow : Window, IDisposable
                 bouncing = true;
                 var dock = _settingsStore.Settings.Dock;
                 Strip.BounceIndex = _bounceChildIndex;
-                Strip.BounceOffset = DockBounce.Offset(progress, dock.IconSize * 0.55);
+                Strip.BounceOffset = DockBounce.Offset(progress, dock.IconSize * 0.6);
             }
         }
 
@@ -922,11 +984,42 @@ public partial class DockWindow : Window, IDisposable
         return scales;
     }
 
+    /// <summary>
+    /// Opens the gaps between icons just enough to reach the configured minimum pill width,
+    /// capped so a nearly empty Dock never turns into a sparse row of dots.
+    /// </summary>
+    private double EffectiveSpacing(IReadOnlyList<double> bases)
+    {
+        var dock = _settingsStore.Settings.Dock;
+        var spacing = dock.Spacing;
+        if (bases.Count < 2 || dock.MinWidth <= 0)
+        {
+            return spacing;
+        }
+
+        var content = 0.0;
+        for (var i = 0; i < bases.Count; i++)
+        {
+            content += bases[i];
+        }
+
+        var spare = dock.MinWidth - 2 * dock.Padding - content;
+        if (spare <= 0)
+        {
+            return spacing;
+        }
+
+        var needed = spare / (bases.Count - 1);
+        var cap = spacing + 8;
+        return Math.Clamp(needed, spacing, cap);
+    }
+
     private void ApplyLayout(double[] scales)
     {
         var dock = _settingsStore.Settings.Dock;
         var bases = Strip.BaseWidths();
-        var total = bases.Length > 0 ? DockLayout.TotalWidth(bases, scales, dock.Spacing) : 0;
+        var spacing = EffectiveSpacing(bases);
+        var total = bases.Length > 0 ? DockLayout.TotalWidth(bases, scales, spacing) : 0;
         var pillHeight = dock.IconSize + TopPad + DotZone + BottomPad;
         var extraTop = (dock.MaxScale - 1.0) * dock.IconSize + TopSpare;
 
@@ -937,9 +1030,10 @@ public partial class DockWindow : Window, IDisposable
         // and the tooltip room for the name bubble that sits above the hovered icon.
         var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
         var maxTotal = bases.Length > 0
-            ? DockLayout.MaxScaledWidth(bases, dock.Spacing, dock.MaxScale, influence)
+            ? DockLayout.MaxScaledWidth(bases, spacing, dock.MaxScale, influence)
             : 0;
-        var windowWidth = Math.Max(160, maxTotal + 2 * (ShadowSide + dock.Padding) + 8);
+        var maxPillWidth = Math.Max(dock.MinWidth, maxTotal + 2 * dock.Padding);
+        var windowWidth = Math.Max(160, maxPillWidth + 2 * ShadowSide + 8);
         var windowHeight = pillHeight + extraTop + TooltipRoom + ShadowBottom;
 
         if (double.IsNaN(Width) || Math.Abs(Width - windowWidth) > 0.01 || Math.Abs(Height - windowHeight) > 0.01)
@@ -949,7 +1043,7 @@ public partial class DockWindow : Window, IDisposable
         }
 
         var pillWidth = bases.Length > 0
-            ? total + 2 * dock.Padding
+            ? Math.Max(dock.MinWidth, total + 2 * dock.Padding)
             : dock.IconSize + 2 * dock.Padding;
 
         Pill.Width = pillWidth;
@@ -969,7 +1063,7 @@ public partial class DockWindow : Window, IDisposable
 
         Strip.Margin = new Thickness(0, 0, 0, ShadowBottom);
         Strip.IconSize = dock.IconSize;
-        Strip.Spacing = dock.Spacing;
+        Strip.Spacing = spacing;
         Strip.BottomPadding = BottomPad;
         Strip.ItemBottomOffset = DotZone;
         Strip.Scales = scales;

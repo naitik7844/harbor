@@ -45,7 +45,10 @@
 
         <!-- macOS-style tooltip bubble with a small pointer, drawn inside the Dock's own layered
              window above the hovered icon so it follows magnification smoothly. -->
-        <Canvas x:Name="TooltipLayer" IsHitTestVisible="False" Visibility="Collapsed">
+        <Canvas x:Name="TooltipLayer" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0">
+            <Canvas.RenderTransform>
+                <TranslateTransform x:Name="TooltipShift" Y="4" />
+            </Canvas.RenderTransform>
             <Border x:Name="TooltipBubble"
                     CornerRadius="7"
                     BorderThickness="1"

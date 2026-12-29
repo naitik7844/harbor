@@ -13,6 +13,7 @@ internal sealed class DockItemElement : FrameworkElement
 
     private Brush _dotActive = DefaultDotActive;
     private Brush _dotRunning = DefaultDotRunning;
+    private bool _pressed;
 
     public ImageSource? Icon { get; set; }
     public bool IsRunning { get; set; }
@@ -58,7 +59,16 @@ internal sealed class DockItemElement : FrameworkElement
         var size = Math.Min(ActualWidth, Math.Max(0, ActualHeight - dotZone));
         if (Icon is not null && size > 0)
         {
-            drawingContext.DrawImage(Icon, new Rect(0, 0, size, size));
+            if (_pressed)
+            {
+                var pressedSize = size * 0.92;
+                var inset = (size - pressedSize) / 2.0;
+                drawingContext.DrawImage(Icon, new Rect(inset, inset, pressedSize, pressedSize));
+            }
+            else
+            {
+                drawingContext.DrawImage(Icon, new Rect(0, 0, size, size));
+            }
         }
 
         if (IsRunning)
@@ -72,6 +82,11 @@ internal sealed class DockItemElement : FrameworkElement
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_pressed)
+        {
+            _pressed = false;
+            InvalidateVisual();
+        }
 
         // Capture keeps the release on the icon that received the press even while the dock is
         // re-arranging itself for magnification. Release outside the icon cancels the click.
@@ -94,7 +109,19 @@ internal sealed class DockItemElement : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         if (CaptureMouse())
         {
+            _pressed = true;
+            InvalidateVisual();
             e.Handled = true;
+        }
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (_pressed)
+        {
+            _pressed = false;
+            InvalidateVisual();
         }
     }
 

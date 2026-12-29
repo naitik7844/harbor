@@ -120,10 +120,11 @@ public class SettingsTests
         var migrated = SettingsJson.Deserialize(v1Defaults);
         Assert.Equal(32, migrated.Dock.IconSize);
         Assert.Equal(1.55, migrated.Dock.MaxScale);
-        Assert.Equal(6, migrated.Dock.Spacing);
-        Assert.Equal(7, migrated.Dock.Padding);
+        Assert.Equal(10, migrated.Dock.Spacing);
+        Assert.Equal(12, migrated.Dock.Padding);
         Assert.Equal(12, migrated.Dock.CornerRadius);
         Assert.Equal(2, migrated.Dock.BottomMargin);
+        Assert.Equal(480, migrated.Dock.MinWidth);
         Assert.Equal(DockSettings.CurrentStyleVersion, migrated.Dock.StyleVersion);
 
         const string v2Defaults = """
@@ -132,11 +133,25 @@ public class SettingsTests
 
         var migratedV2 = SettingsJson.Deserialize(v2Defaults);
         Assert.Equal(32, migratedV2.Dock.IconSize);
-        Assert.Equal(6, migratedV2.Dock.Spacing);
-        Assert.Equal(7, migratedV2.Dock.Padding);
+        Assert.Equal(10, migratedV2.Dock.Spacing);
+        Assert.Equal(12, migratedV2.Dock.Padding);
         Assert.Equal(12, migratedV2.Dock.CornerRadius);
         Assert.Equal(2, migratedV2.Dock.BottomMargin);
+        Assert.Equal(480, migratedV2.Dock.MinWidth);
         Assert.Equal(DockSettings.CurrentStyleVersion, migratedV2.Dock.StyleVersion);
+
+        const string v3Defaults = """
+            {"dock":{"styleVersion":3,"iconSize":32,"maxScale":1.55,"spacing":6,"padding":7,"cornerRadius":12,"bottomMargin":2,"influenceRadiusMultiplier":2.2,"hideOnFullscreen":true}}
+            """;
+
+        var migratedV3 = SettingsJson.Deserialize(v3Defaults);
+        Assert.Equal(32, migratedV3.Dock.IconSize);
+        Assert.Equal(10, migratedV3.Dock.Spacing);
+        Assert.Equal(12, migratedV3.Dock.Padding);
+        Assert.Equal(12, migratedV3.Dock.CornerRadius);
+        Assert.Equal(2, migratedV3.Dock.BottomMargin);
+        Assert.Equal(480, migratedV3.Dock.MinWidth);
+        Assert.Equal(DockSettings.CurrentStyleVersion, migratedV3.Dock.StyleVersion);
 
         const string custom = """
             {"dock":{"iconSize":52,"maxScale":1.6,"spacing":12,"padding":10,"cornerRadius":22,"bottomMargin":8,"influenceRadiusMultiplier":2.2,"hideOnFullscreen":true}}
@@ -145,6 +160,7 @@ public class SettingsTests
         var kept = SettingsJson.Deserialize(custom);
         Assert.Equal(52, kept.Dock.IconSize);
         Assert.Equal(12, kept.Dock.Spacing);
+        Assert.Equal(480, kept.Dock.MinWidth);
         Assert.Equal(DockSettings.CurrentStyleVersion, kept.Dock.StyleVersion);
     }
 
@@ -153,7 +169,7 @@ public class SettingsTests
     {
         var settings = new HarborSettings
         {
-            Dock = new DockSettings { IconSize = 5, MaxScale = 99, Spacing = -3, Padding = 100, CornerRadius = 1000, BottomMargin = -10 },
+            Dock = new DockSettings { IconSize = 5, MaxScale = 99, Spacing = -3, Padding = 100, CornerRadius = 1000, BottomMargin = -10, MinWidth = -5 },
             Launcher = new LauncherSettings { IconSize = 1, Columns = 100 },
         };
 
@@ -165,6 +181,7 @@ public class SettingsTests
         Assert.Equal(32, settings.Dock.Padding);
         Assert.Equal(48, settings.Dock.CornerRadius);
         Assert.Equal(0, settings.Dock.BottomMargin);
+        Assert.Equal(0, settings.Dock.MinWidth);
         Assert.Equal(48, settings.Launcher.IconSize);
         Assert.Equal(12, settings.Launcher.Columns);
     }

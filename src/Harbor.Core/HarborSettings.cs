@@ -81,22 +81,29 @@ public sealed class GeneralSettings
 
 public sealed class DockSettings
 {
-    public const int CurrentStyleVersion = 3;
+    public const int CurrentStyleVersion = 4;
 
     /// <summary>
-    /// Style preset version; 3 is the slim macOS-style Dock that sits almost on the screen edge.
-    /// Missing from older files, so it starts at 0 and Normalize stamps the current version.
+    /// Style preset version; 4 is the slim, wide macOS-style Dock with airy spacing and a
+    /// minimum pill length. Missing from older files, so it starts at 0 and Normalize stamps
+    /// the current version.
     /// </summary>
     public int StyleVersion { get; set; }
 
     public double IconSize { get; set; } = 32;
     public double MaxScale { get; set; } = 1.55;
-    public double Spacing { get; set; } = 6;
-    public double Padding { get; set; } = 7;
+    public double Spacing { get; set; } = 10;
+    public double Padding { get; set; } = 12;
     public double CornerRadius { get; set; } = 12;
     public double BottomMargin { get; set; } = 2;
     public double InfluenceRadiusMultiplier { get; set; } = 2.2;
     public bool HideOnFullscreen { get; set; } = true;
+
+    /// <summary>
+    /// Minimum glass-pill width in DIPs. When the configured icons are narrower, their spacing
+    /// opens up gently (capped) so the Dock keeps a long, professional silhouette. 0 fits content.
+    /// </summary>
+    public double MinWidth { get; set; } = 480;
 
     public void Normalize()
     {
@@ -108,14 +115,17 @@ public sealed class DockSettings
                 && CornerRadius == 22 && BottomMargin == 8 && InfluenceRadiusMultiplier == 2.2;
             var isV2Preset = IconSize == 44 && MaxScale == 1.6 && Spacing == 8 && Padding == 8
                 && CornerRadius == 18 && BottomMargin == 4 && InfluenceRadiusMultiplier == 2.2;
-            if (isV1Preset || isV2Preset)
+            var isV3Preset = IconSize == 32 && MaxScale == 1.55 && Spacing == 6 && Padding == 7
+                && CornerRadius == 12 && BottomMargin == 2 && InfluenceRadiusMultiplier == 2.2;
+            if (isV1Preset || isV2Preset || isV3Preset)
             {
                 IconSize = 32;
                 MaxScale = 1.55;
-                Spacing = 6;
-                Padding = 7;
+                Spacing = 10;
+                Padding = 12;
                 CornerRadius = 12;
                 BottomMargin = 2;
+                MinWidth = 480;
             }
 
             StyleVersion = CurrentStyleVersion;
@@ -128,6 +138,7 @@ public sealed class DockSettings
         CornerRadius = Math.Clamp(CornerRadius, 0, 48);
         BottomMargin = Math.Clamp(BottomMargin, 0, 80);
         InfluenceRadiusMultiplier = Math.Clamp(InfluenceRadiusMultiplier, 0.5, 5);
+        MinWidth = Math.Clamp(MinWidth, 0, 1600);
     }
 }
 
