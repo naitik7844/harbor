@@ -32,7 +32,7 @@
     <RootNamespace>Harbor.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\harbor.ico</ApplicationIcon>
-    <Version>0.5.2</Version>
+    <Version>0.5.3</Version>
     <Product>Harbor</Product>
     <Description>macOS-inspired menu bar, Dock and Launchpad for Windows 11.</Description>
     <!-- WPF needs PerMonitorV2 declared in app.manifest; the WinForms analyzer asks for it to move

@@ -26,7 +26,8 @@ public sealed class AppCatalogService
 
     private static readonly string[] PreferredPins =
     [
-        "File Explorer",
+        // File Explorer is represented by the Dock's built-in Finder at the left end, so it is
+        // intentionally not stored as a pinned app.
         "Microsoft Edge",
         "Google Chrome",
         "Windows Terminal",

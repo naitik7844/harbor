@@ -6,7 +6,7 @@ A personal, open-source macOS-style shell for Windows 11 - a translucent menu ba
 
 ## Status
 
-**Version 0.5.2** - the hidden-taskbar release: the native Windows taskbar is hidden completely while Harbor runs (no bottom-edge reveal, with logo-menu recovery and automatic restore), the logo menu carries the Harbor commands that no longer have a visible tray icon, and the Dock gains a macOS-style Trash behind a divider, live tooltip bubbles, a launch bounce and a glass sheen. Restoring the taskbar moves the Harbor bar directly beneath it so the taskbar is fully visible again, and the Dock now uses a compact, lower layout that leaves the bottom of windows clear while typing.
+**Version 0.5.3** - the slim Dock release: the Dock is restyled after the macOS reference with a low-profile, blue-tinted translucent glass pill (32 DIP icons, 12 DIP corners, hairline dividers and a small bottom margin), and it gains fixed **Finder** and **Launcher** icons at the left end - Finder opens or activates File Explorer windows, Launcher opens Launchpad. Old Dock presets migrate once; custom geometry is preserved.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -21,6 +21,7 @@ A personal, open-source macOS-style shell for Windows 11 - a translucent menu ba
 | 9 | Tidy desktop icons on the shell grid, one-time layout backup, restore, Dock area reserved, DPI/work-area aware | Done |
 | 10 | Dock refinement: acrylic backplate, soft shadow, themed border, running dots and placement above the work area | Done |
 | 11 | Hide the native taskbar window completely (watchdog, logo-menu recovery), macOS-style Dock (Trash + divider, tooltip bubbles, launch bounce, glass sheen) | Done |
+| 12 | Slim macOS-style Dock matching the reference height, blue-tinted translucent glass, fixed Finder and Launcher icons, preset migration | Done |
 | Later (opt-in) | Settings UI, CPU / memory and media tiles, tray icon forwarding | Planned |
 
 Everything targets the primary monitor, and the Windows key is never hooked.
@@ -174,7 +175,8 @@ On startup (when `taskbar.autoHideNative` is true, the default) Harbor hides the
 
 ### Dock
 
-- **Glass pill** - the pill's acrylic glass lives in a separate pill-sized, click-through, no-activate topmost backplate window directly under the Dock, so Windows' real acrylic blur and tint are clipped to the rounded outline (via a rounded window region) without blurring the icons. The Dock window above draws the icons, a 1 DIP themed hairline border, a soft top-lit glass sheen and a soft shadow ring around the pill (the pill's interior is clipped out of the shadow so the glass stays crisp). With Windows transparency effects off, the Dock paints an opaque themed pill instead and hides the backplate. Both themes have their own Dock tint, border, sheen, shadow strength and running-dot colours.
+- **Glass pill** - the pill is a slim, low-profile blue-tinted glass bar: the acrylic blur and tint live in a separate pill-sized, click-through, no-activate topmost backplate window directly under the Dock, clipped to the rounded outline (via a rounded window region) without blurring the icons. The Dock window above draws the icons, a 1 DIP themed hairline border, a soft top-lit glass sheen and a soft shadow ring around the pill (the pill's interior is clipped out of the shadow so the glass stays crisp). With Windows transparency effects off, the Dock paints an opaque themed pill instead and hides the backplate. Both themes have their own Dock tint, border, sheen, shadow strength and running-dot colours.
+- **Finder and Launcher** - fixed at the left end like macOS and drawn with built-in vector icons. **Finder** is the Dock's File Explorer entry: it shows the running dot when Explorer windows exist, activates/cycles them (or opens a new window with a launch bounce when none is open), and its context menu offers **Open new Finder window**, **Close window** and **Close all windows**. **Launcher** opens Launchpad (also available from its context menu). An old `builtin:explorer` pin is hidden from the row so File Explorer never appears twice.
 - **Divider and Trash** - a hairline divider separates the apps from the Trash at the right end, like macOS. The Trash shows Windows' own Recycle Bin icon (empty or full, read from the shell's icon registration at 256 px and refreshed every couple of seconds). Left-click opens the Recycle Bin; right-click offers **Open Recycle Bin** and **Empty Recycle Bin** (confirmed with Harbor's themed dialog and cleared through the shell without Explorer's own confirmation).
 - **Magnification** - hovering the dock grows icons with a cosine falloff; the pill widens and stays centred, and the glass backplate follows the pill every frame.
 - **Tooltip bubble** - hovering an icon for about 280 ms shows a macOS-style rounded name bubble with a small pointer above the icon, drawn inside the Dock's own layered window. It follows the hovered icon while the row magnifies, does not take clicks, and follows the light/dark palette.
@@ -230,13 +232,13 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
     "showWindowTrafficLights": true
   },
   "dock": {
-    "styleVersion": 2,
-    "iconSize": 44,
-    "maxScale": 1.6,
-    "spacing": 8,
-    "padding": 8,
-    "cornerRadius": 18,
-    "bottomMargin": 4,
+    "styleVersion": 3,
+    "iconSize": 32,
+    "maxScale": 1.55,
+    "spacing": 6,
+    "padding": 7,
+    "cornerRadius": 12,
+    "bottomMargin": 2,
     "influenceRadiusMultiplier": 2.2,
     "hideOnFullscreen": true
   },
@@ -258,7 +260,7 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
 - `launcher.iconSize` (48-128 DIP) and `launcher.columns` (3-12) size the Launchpad grid.
 - `launcher.blurBackdrop` - when `true` the dark scrim is a little more translucent so the desktop shows through; when `false` it is nearly opaque. It is a scrim, not a real blur (see Known limitations).
 - `desktop.autoTidyIcons` - tidy the desktop icons on startup and after display/work-area changes (default `true`). Files without a `desktop` section inherit `true`. **Restore Icon Layout** sets it to `false`.
-- `dock` geometry - the default layout is compact so the Dock sits low and leaves the bottom of the screen clear: 44 DIP icons, 8 DIP spacing/padding, 18 DIP corners and a 4 DIP bottom margin, with tight vertical padding around the icons. Settings files written before `dock.styleVersion` existed keep custom values, while a file still carrying the old preset (52 icons / 10 spacing / 10 padding / 22 radius / 8 margin) is migrated once to the compact defaults. `pinnedApps` work as in Phase 1.
+- `dock` geometry - the default layout is a slim macOS-style pill that sits almost on the bottom edge: 32 DIP icons (about 41 DIP pill height), 6 DIP spacing, 7 DIP side padding, 12 DIP corners, 1.55 hover scale and a 2 DIP bottom margin, with tight vertical padding and a small running-dot strip. Settings files written before `dock.styleVersion` existed keep custom values, while a file still carrying either old default preset (52 icons / 10 spacing / 10 padding / 22 radius / 8 margin, or 44 icons / 8 spacing / 8 padding / 18 radius / 4 margin) is migrated once to the current defaults; custom geometry is preserved. `pinnedApps` work as in Phase 1; File Explorer is built into the Dock as **Finder**.
 
 Values are clamped to sane ranges when the file is loaded. Pins created by the dock (for example via **Pin to Dock**) are saved here; edit the file and restart Harbor to change geometry or Launchpad options. Changes made through the menus are written immediately. The menu bar always follows the Windows light/dark theme and does not need an entry here.
 
@@ -271,7 +273,7 @@ Values are clamped to sane ranges when the file is loaded. Pins created by the d
   - `Interop/` - P/Invoke: `NativeMethods` (windows, DWM bounds/cloaking, DPI, `WM_SYSCOMMAND`, token elevation, input language messages, power status, primary work area), `AppBarNative` (top-strip AppBar registration), `DesktopIconNative` (`IFolderView`, `IEnumIDList`, `ILClone`, `SHGetNameFromIDList`), `BackdropNative` (`SetWindowCompositionAttribute` acrylic + rounded window regions), `MenuNative` (menu reading, `WM_COMMAND`), `ShellMenuNative` (desktop `IShellView`/`IContextMenu`), `StockIconNative` (Recycle Bin icon extraction), `AudioInterop` (Core Audio COM), `WindowEnumerator` / `ProcessInspector` / `ShortcutResolver`.
   - `Services/` - `ThemeService` follows and toggles Windows' light/dark app theme, broadcasts `WM_SETTINGCHANGE` and keeps the application-level tooltip/context-menu resources in sync; `SystemStatusService` publishes one event-driven snapshot (foreground keyboard layout, Wi-Fi/Ethernet state, battery state, volume/mute) that the bar and panels read, backed by `AudioService`, `WifiService`, `RadioService`, `BluetoothService` and `BrightnessService`; `TaskbarService` saves the one-time taskbar backup, moves the native taskbar to the bottom and auto-hides it with an `SHAppBarMessage` work-area update, hides its window with `ShowWindow(SW_HIDE)` and re-hides it from a watchdog, and restores the original setup on exit or when the option is turned off; `RecycleBinService` queries, opens and empties the Recycle Bin for the Dock's Trash; `DesktopIconService` reads and repositions desktop icons through `IFolderView` with its one-time backup/restore; `SystemActions` runs sleep / lock / shutdown commands. `AppCatalogService` scans Start-menu `.lnk` files and resolves icons via `IShellLink` + `PrivateExtractIcons`/`SHGetFileInfo`; `ShellLauncher` starts apps with `Process.Start` and `UseShellExecute` and brings Settings to the front.
   - `Dialogs/` - `HarborDialog` (shared themed modal window: restores foreground to the previous app, `Esc`/`Enter` handling), `AboutDialog` ("About This PC") and `ConfirmDialog` (destructive confirmations, Cancel by default).
-  - `DockWindow` + `DockBackplateWindow` - the Dock is a transparent, borderless, topmost, no-activate layered tool window anchored to the work-area bottom; a custom panel (`DockStrip`) arranges the icon elements and the divider each frame while magnifying, applying the launch bounce to the clicked icon; the window draws the themed border, glass sheen, soft shadow ring and the macOS-style tooltip bubble above the hovered icon, and `DockBackplateWindow` supplies the pill-sized acrylic glass underneath (click-through, rounded region, synced every layout frame and re-ordered directly below the Dock when shown). `DockItemElement` paints each icon and its running dot, and the Trash item uses the shell's Recycle Bin icon. A `WM_NCHITTEST` hook returns `HTTRANSPARENT` outside the pill and icons so transparent pixels pass clicks through.
+  - `DockWindow` + `DockBackplateWindow` - the Dock is a transparent, borderless, topmost, no-activate layered tool window anchored to the work-area bottom; a custom panel (`DockStrip`) arranges the icon elements and the divider each frame while magnifying, applying the launch bounce to the clicked icon; the window draws the themed border, glass sheen, soft shadow ring and the macOS-style tooltip bubble above the hovered icon, and `DockBackplateWindow` supplies the pill-sized acrylic glass underneath (click-through, rounded region, synced every layout frame and re-ordered directly below the Dock when shown). `DockItemElement` paints each icon and its running dot, the Trash item uses the shell's Recycle Bin icon, and the fixed Finder/Launcher items use built-in vector icons from `IconService` (Finder maps to File Explorer windows and Launcher opens Launchpad). A `WM_NCHITTEST` hook returns `HTTRANSPARENT` outside the pill and icons so transparent pixels pass clicks through.
   - `LaunchpadWindow` - a full work-area topmost overlay. Tiles are drawn by a lightweight `FrameworkElement` (`LaunchpadTile`) in a `UniformGrid`; selection lives on the window, so the search box keeps keyboard focus while the window-level `PreviewKeyDown` handles arrows, paging, `Enter` and `Esc`. Typography uses the same embedded Inter face as the bar and popups.
   - `WindowTrackerService` polls top-level windows (`EnumWindows` + DWM cloaking checks) every 750 ms and after actions. It also hands foreground back to the topmost real app window if closing the active window left Windows activating Harbor's own no-activate dock or top bar, and includes window titles in its change signature so dock menus follow document/tab changes.
   - `AutoStartService` reads/writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Harbor` (per-user, never elevated). `SettingsStore` loads/saves `settings.json`. `TrayIconService` uses WinForms `NotifyIcon` for the notification-area icon and a WPF `ContextMenu` styled like the dock for its menu.

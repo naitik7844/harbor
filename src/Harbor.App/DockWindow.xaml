@@ -35,7 +35,7 @@
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Center"
                 BorderThickness="1"
-                CornerRadius="22">
+                CornerRadius="12">
             <Border x:Name="PillSheen" IsHitTestVisible="False" />
         </Border>
 

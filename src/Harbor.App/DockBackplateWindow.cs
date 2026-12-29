@@ -21,7 +21,7 @@ internal sealed class DockBackplateWindow : Window
     private readonly ThemeService _theme;
     private readonly Border _frame;
     private nint _hwnd;
-    private double _radius = 22;
+    private double _radius = 12;
     private bool _shown;
     private bool _disposed;
 

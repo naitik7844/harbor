@@ -267,7 +267,8 @@ public sealed class ThemeService : IDisposable
         Accent = Solid(accent),
         BarTint = acrylic ? 0xB81E1E20 : 0xFF26262A,
         PopupTint = acrylic ? 0xD61C1C1E : 0xFF1E1E21,
-        DockTint = acrylic ? 0xAB1B1C21 : 0xFF24242A,
+        // DockTint is 0xAABBGGRR for BackdropNative.ApplyAcrylic (blue-tinted glass).
+        DockTint = acrylic ? 0xA67C5837 : 0xFF2F4A68,
         BarOverlay = acrylic ? Gradient(0x12, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Solid(0xFF26262A),
         BarOpaque = Solid(0xFF26262A),
         BarBorder = Solid(0x1FFFFFFF),
@@ -288,12 +289,12 @@ public sealed class ThemeService : IDisposable
         TileHover = Solid(0x1FFFFFFF),
         DialogBackground = Solid(0xFF242428),
         Danger = Solid(0xFFFF453A),
-        DockOpaque = Solid(0xFF24242A),
-        DockBorder = Solid(0x30FFFFFF),
+        DockOpaque = Solid(0xFF2F4A68),
+        DockBorder = Solid(0x50FFFFFF),
         DockDotActive = Solid(0xFFFFFFFF),
         DockDotRunning = Solid(0xB3FFFFFF),
-        DockSeparator = Solid(0x40FFFFFF),
-        DockSheen = acrylic ? Gradient(0x26, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
+        DockSeparator = Solid(0x4DFFFFFF),
+        DockSheen = acrylic ? Gradient(0x42, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };
 
@@ -305,7 +306,8 @@ public sealed class ThemeService : IDisposable
         Accent = Solid(accent),
         BarTint = acrylic ? 0xB8F2F2F5 : 0xFFECECEF,
         PopupTint = acrylic ? 0xDAF4F4F7 : 0xFFF7F7F9,
-        DockTint = acrylic ? 0xB3F4F4F7 : 0xFFF1F1F4,
+        // 0xAABBGGRR (blue-tinted glass); matches the dark theme's Dock hue.
+        DockTint = acrylic ? 0xA6F8EEE4 : 0xFFE4EEF8,
         BarOverlay = acrylic ? Gradient(0x4D, 0xFF, 0xFF, 0xFF, 0x14, 0xFF, 0xFF, 0xFF) : Solid(0xFFECECEF),
         BarOpaque = Solid(0xFFECECEF),
         BarBorder = Solid(0x17000000),
@@ -326,12 +328,12 @@ public sealed class ThemeService : IDisposable
         TileHover = Solid(0x1A000000),
         DialogBackground = Solid(0xFFF5F5F7),
         Danger = Solid(0xFFD70015),
-        DockOpaque = Solid(0xFFF1F1F4),
-        DockBorder = Solid(0x1F000000),
+        DockOpaque = Solid(0xFFE4EEF8),
+        DockBorder = Solid(0x80FFFFFF),
         DockDotActive = Solid(0xFF1D1D1F),
         DockDotRunning = Solid(0x991D1D1F),
         DockSeparator = Solid(0x33000000),
-        DockSheen = acrylic ? Gradient(0x80, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
+        DockSheen = acrylic ? Gradient(0x73, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };
 

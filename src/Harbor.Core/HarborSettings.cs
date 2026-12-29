@@ -81,38 +81,44 @@ public sealed class GeneralSettings
 
 public sealed class DockSettings
 {
+    public const int CurrentStyleVersion = 3;
+
     /// <summary>
-    /// Style preset version; 2 is the compact, lower Dock that sits closer to the screen edge.
+    /// Style preset version; 3 is the slim macOS-style Dock that sits almost on the screen edge.
     /// Missing from older files, so it starts at 0 and Normalize stamps the current version.
     /// </summary>
     public int StyleVersion { get; set; }
 
-    public double IconSize { get; set; } = 44;
-    public double MaxScale { get; set; } = 1.6;
-    public double Spacing { get; set; } = 8;
-    public double Padding { get; set; } = 8;
-    public double CornerRadius { get; set; } = 18;
-    public double BottomMargin { get; set; } = 4;
+    public double IconSize { get; set; } = 32;
+    public double MaxScale { get; set; } = 1.55;
+    public double Spacing { get; set; } = 6;
+    public double Padding { get; set; } = 7;
+    public double CornerRadius { get; set; } = 12;
+    public double BottomMargin { get; set; } = 2;
     public double InfluenceRadiusMultiplier { get; set; } = 2.2;
     public bool HideOnFullscreen { get; set; } = true;
 
     public void Normalize()
     {
-        if (StyleVersion < 2)
+        if (StyleVersion < CurrentStyleVersion)
         {
-            // Files written by 0.5.0 and earlier carry the old (taller) defaults explicitly;
-            // migrate only when every value is still the old preset, so custom sizes are kept.
-            if (IconSize == 52 && MaxScale == 1.6 && Spacing == 10 && Padding == 10
-                && CornerRadius == 22 && BottomMargin == 8 && InfluenceRadiusMultiplier == 2.2)
+            // Files written by earlier releases carry the old presets explicitly; migrate only
+            // when every value still matches an old preset, so custom sizes are kept.
+            var isV1Preset = IconSize == 52 && MaxScale == 1.6 && Spacing == 10 && Padding == 10
+                && CornerRadius == 22 && BottomMargin == 8 && InfluenceRadiusMultiplier == 2.2;
+            var isV2Preset = IconSize == 44 && MaxScale == 1.6 && Spacing == 8 && Padding == 8
+                && CornerRadius == 18 && BottomMargin == 4 && InfluenceRadiusMultiplier == 2.2;
+            if (isV1Preset || isV2Preset)
             {
-                IconSize = 44;
-                Spacing = 8;
-                Padding = 8;
-                CornerRadius = 18;
-                BottomMargin = 4;
+                IconSize = 32;
+                MaxScale = 1.55;
+                Spacing = 6;
+                Padding = 7;
+                CornerRadius = 12;
+                BottomMargin = 2;
             }
 
-            StyleVersion = 2;
+            StyleVersion = CurrentStyleVersion;
         }
 
         IconSize = Math.Clamp(IconSize, 24, 96);

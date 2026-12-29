@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -22,12 +23,15 @@ public partial class DockWindow : Window, IDisposable
     // window underneath.
     private const double ShadowSide = 16;
     private const double ShadowBottom = 16;
-    private const double TopPad = 5;
-    private const double DotZone = 8;
-    private const double BottomPad = 3;
-    private const double TopSpare = 3;
-    private const double TooltipRoom = 36;
+    private const double TopPad = 2;
+    private const double DotZone = 5;
+    private const double BottomPad = 2;
+    private const double TopSpare = 2;
+    private const double TooltipRoom = 34;
+    private const string FinderKey = "__finder__";
+    private const string LauncherKey = "__launcher__";
     private const string TrashKey = "__trash__";
+    private const string ExplorerPinId = "builtin:explorer";
     private const double TooltipArrowWidth = 9;
     private const double TooltipArrowHeight = 5;
     private const double TooltipGap = 4;
@@ -59,7 +63,7 @@ public partial class DockWindow : Window, IDisposable
     private double _pillY;
     private double _pillW;
     private double _pillH;
-    private double _pillRadius = 22;
+    private double _pillRadius = 12;
     private DockItemElement? _hoveredElement;
     private int _tooltipIndex = -1;
     private int _bounceChildIndex = -1;
@@ -448,8 +452,39 @@ public partial class DockWindow : Window, IDisposable
         var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var next = new List<DockItem>();
 
+        // Finder and Launchpad are fixed at the left end of the Dock, like macOS. Finder replaces
+        // the old "File Explorer" pin so the same app never appears twice.
+        var finderPin = CreateFinderPin();
+        var finderGroup = PinMatcher.FindGroup(finderPin, groups, matched);
+        if (finderGroup is not null)
+        {
+            matched.Add(finderGroup.Key);
+        }
+
+        next.Add(new DockItem
+        {
+            Key = FinderKey,
+            Name = "Finder",
+            IsFinder = true,
+            Group = finderGroup,
+            Icon = _icons.GetFinderIcon(),
+        });
+        next.Add(new DockItem
+        {
+            Key = LauncherKey,
+            Name = "Launcher",
+            IsLauncher = true,
+            Icon = _icons.GetLauncherIcon(),
+        });
+
         foreach (var pin in _settingsStore.Settings.PinnedApps)
         {
+            if (pin.Id.Equals(ExplorerPinId, StringComparison.OrdinalIgnoreCase)
+                || pin.MatchKey.Equals(finderPin.MatchKey, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var group = PinMatcher.FindGroup(pin, groups, matched);
             if (group is not null)
             {
@@ -514,6 +549,8 @@ public partial class DockWindow : Window, IDisposable
                 existing.Group = updated.Group;
                 existing.Icon = updated.Icon;
                 existing.IsTrash = updated.IsTrash;
+                existing.IsFinder = updated.IsFinder;
+                existing.IsLauncher = updated.IsLauncher;
 
                 if (existing.Element is not null)
                 {
@@ -586,6 +623,28 @@ public partial class DockWindow : Window, IDisposable
         if (item.IsTrash)
         {
             RecycleBinService.Open();
+            return;
+        }
+
+        if (item.IsLauncher)
+        {
+            _openLaunchpad();
+            return;
+        }
+
+        if (item.IsFinder)
+        {
+            if (item.Group is { } finderGroup)
+            {
+                _tracker.ActivateOrToggle(finderGroup);
+            }
+            else
+            {
+                StartBounce(item);
+                LaunchNewFinderWindow();
+                _tracker.Refresh();
+            }
+
             return;
         }
 
@@ -956,6 +1015,37 @@ public partial class DockWindow : Window, IDisposable
     {
         var menu = new ContextMenu();
 
+        if (item.IsLauncher)
+        {
+            AddMenuItem(menu, "Open Launchpad", _openLaunchpad);
+            return menu;
+        }
+
+        if (item.IsFinder)
+        {
+            AddMenuItem(menu, "Open new Finder window", LaunchNewFinderWindow);
+            var finderGroup = item.Group ?? FindGroup(CreateFinderPin().MatchKey);
+            if (finderGroup is not null)
+            {
+                var finderGroupKey = finderGroup.Key;
+                AddMenuItem(menu, "Close window", () =>
+                {
+                    var current = FindGroup(finderGroupKey);
+                    if (current is not null)
+                    {
+                        _tracker.CloseWindow(_tracker.GetTargetHandle(current));
+                    }
+                });
+
+                if (finderGroup.Windows.Count > 1)
+                {
+                    AddMenuItem(menu, "Close all windows", () => CloseAllWindows(finderGroupKey));
+                }
+            }
+
+            return menu;
+        }
+
         if (item.IsTrash)
         {
             AddMenuItem(menu, "Open Recycle Bin", RecycleBinService.Open);
@@ -1078,6 +1168,20 @@ public partial class DockWindow : Window, IDisposable
     private AppWindowGroup? FindGroup(string key)
         => _tracker.Groups.FirstOrDefault(g => g.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
 
+    private static PinnedApp CreateFinderPin()
+    {
+        var exe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        return new PinnedApp
+        {
+            Id = ExplorerPinId,
+            Name = "File Explorer",
+            TargetPath = exe,
+            IconPath = exe,
+        };
+    }
+
+    private static void LaunchNewFinderWindow() => ShellLauncher.Launch(CreateFinderPin());
+
     private AppEntry? FindCatalogEntry(AppWindowGroup group)
     {
         var exe = group.Windows.Count > 0 ? group.Windows[0].ExecutablePath : "";
@@ -1165,6 +1269,8 @@ public partial class DockWindow : Window, IDisposable
         public string Key { get; init; } = "";
         public string Name { get; set; } = "";
         public bool IsTrash { get; set; }
+        public bool IsFinder { get; set; }
+        public bool IsLauncher { get; set; }
         public PinnedApp? Pin { get; set; }
         public AppWindowGroup? Group { get; set; }
         public ImageSource? Icon { get; set; }

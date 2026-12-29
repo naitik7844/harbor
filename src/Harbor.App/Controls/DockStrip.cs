@@ -14,12 +14,12 @@ internal sealed class DockStrip : Panel
     private int _bounceIndex = -1;
     private double _bounceOffset;
 
-    public double IconSize { get; set; } = 52;
-    public double Spacing { get; set; } = 10;
-    public double BottomPadding { get; set; } = 6;
+    public double IconSize { get; set; } = 32;
+    public double Spacing { get; set; } = 6;
+    public double BottomPadding { get; set; } = 2;
 
     /// <summary>Extra height below each icon reserved for the running indicator.</summary>
-    public double ItemBottomOffset { get; set; } = 12;
+    public double ItemBottomOffset { get; set; } = 5;
 
     /// <summary>Index (in <see cref="Panel.Children"/>) of the icon currently hopping up.</summary>
     public int BounceIndex

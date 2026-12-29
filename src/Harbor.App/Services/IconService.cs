@@ -12,6 +12,8 @@ namespace Harbor.App.Services;
 public sealed class IconService
 {
     private readonly Dictionary<string, BitmapSource?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private static BitmapSource? _finderIcon;
+    private static BitmapSource? _launcherIcon;
 
     public BitmapSource? Get(string? path, int index = 0)
     {
@@ -38,6 +40,20 @@ public sealed class IconService
         return (ImageSource?)Get(iconPath, iconIndex)
             ?? Get(targetPath)
             ?? LetterTile(fallbackName);
+    }
+
+    /// <summary>macOS-style Finder face used for the Dock's built-in Finder entry.</summary>
+    public ImageSource GetFinderIcon()
+    {
+        _finderIcon ??= CreateFinderIcon();
+        return _finderIcon;
+    }
+
+    /// <summary>macOS-style Launchpad tile grid used for the Dock's built-in Launcher entry.</summary>
+    public ImageSource GetLauncherIcon()
+    {
+        _launcherIcon ??= CreateLauncherIcon();
+        return _launcherIcon;
     }
 
     /// <summary>
@@ -132,6 +148,143 @@ public sealed class IconService
         var source = Imaging.CreateBitmapSourceFromHIcon(hicon, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
         source.Freeze();
         return source;
+    }
+
+    private static BitmapSource CreateFinderIcon()
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var bounds = new Rect(8, 8, 240, 240);
+            var background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0.35, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromRgb(0x35, 0xC8, 0xFF), 0),
+                    new GradientStop(Color.FromRgb(0x0B, 0x7B, 0xF2), 0.55),
+                    new GradientStop(Color.FromRgb(0x08, 0x58, 0xD8), 1),
+                },
+            };
+            background.Freeze();
+            dc.DrawRoundedRectangle(background, null, bounds, 56, 56);
+
+            var gloss = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromArgb(0x4D, 0xFF, 0xFF, 0xFF), 0),
+                    new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 0.55),
+                },
+            };
+            gloss.Freeze();
+            dc.DrawRoundedRectangle(gloss, null, bounds, 56, 56);
+
+            var plate = new StreamGeometry();
+            using (var g = plate.Open())
+            {
+                g.BeginFigure(new Point(108, 34), true, true);
+                g.BezierTo(new Point(150, 10), new Point(208, 16), new Point(230, 54), true, false);
+                g.LineTo(new Point(230, 226), true, false);
+                g.BezierTo(new Point(214, 240), new Point(190, 244), new Point(165, 244), true, false);
+                g.LineTo(new Point(88, 244), true, false);
+                g.BezierTo(new Point(112, 208), new Point(128, 166), new Point(126, 130), true, false);
+                g.BezierTo(new Point(124, 90), new Point(98, 64), new Point(108, 34), true, false);
+            }
+
+            plate.Freeze();
+            var plateBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0.2, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromArgb(0xFA, 0xF8, 0xFD, 0xFF), 0),
+                    new GradientStop(Color.FromArgb(0xF2, 0xD8, 0xEE, 0xFF), 1),
+                },
+            };
+            plateBrush.Freeze();
+            dc.DrawGeometry(plateBrush, null, plate);
+
+            var ink = new SolidColorBrush(Color.FromRgb(0x0A, 0x3D, 0x9C));
+            ink.Freeze();
+            dc.DrawEllipse(ink, null, new Point(86, 106), 9, 14);
+            dc.DrawEllipse(ink, null, new Point(160, 106), 9, 14);
+
+            var smile = new StreamGeometry();
+            using (var g = smile.Open())
+            {
+                g.BeginFigure(new Point(68, 160), false, false);
+                g.BezierTo(new Point(98, 194), new Point(158, 196), new Point(190, 158), true, false);
+            }
+
+            smile.Freeze();
+            var smilePen = new Pen(ink, 11)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round,
+            };
+            smilePen.Freeze();
+            dc.DrawGeometry(null, smilePen, smile);
+        }
+
+        return Render(visual);
+    }
+
+    private static BitmapSource CreateLauncherIcon()
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            var bounds = new Rect(8, 8, 240, 240);
+            var background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromRgb(0xFC, 0xFD, 0xFF), 0),
+                    new GradientStop(Color.FromRgb(0xDD, 0xE2, 0xEA), 1),
+                },
+            };
+            background.Freeze();
+            var border = new Pen(new SolidColorBrush(Color.FromArgb(0x30, 0x00, 0x00, 0x00)), 2);
+            border.Freeze();
+            dc.DrawRoundedRectangle(background, border, bounds, 56, 56);
+
+            var colors = new[]
+            {
+                Color.FromRgb(0xFF, 0x5E, 0x57), Color.FromRgb(0xFF, 0xA6, 0x2E), Color.FromRgb(0xFF, 0xD6, 0x0A),
+                Color.FromRgb(0x34, 0xC7, 0x59), Color.FromRgb(0x32, 0xAD, 0xE6), Color.FromRgb(0x0A, 0x84, 0xFF),
+                Color.FromRgb(0xAF, 0x52, 0xDE), Color.FromRgb(0xFF, 0x37, 0x92), Color.FromRgb(0x58, 0x56, 0xD6),
+            };
+
+            const double cell = 38;
+            const double gap = 27;
+            const double start = (256 - (cell * 3 + gap * 2)) / 2.0;
+            for (var i = 0; i < colors.Length; i++)
+            {
+                var brush = new SolidColorBrush(colors[i]);
+                brush.Freeze();
+                var x = start + (i % 3) * (cell + gap);
+                var y = start + (i / 3) * (cell + gap);
+                dc.DrawRoundedRectangle(brush, null, new Rect(x, y, cell, cell), 10, 10);
+            }
+        }
+
+        return Render(visual);
+    }
+
+    private static BitmapSource Render(DrawingVisual visual)
+    {
+        var bitmap = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
     }
 
     /// <summary>Simple letter tile for apps whose icon cannot be extracted.</summary>

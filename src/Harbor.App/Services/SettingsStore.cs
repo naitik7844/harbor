@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using Harbor.Core;
 
 namespace Harbor.App.Services;
@@ -18,7 +19,7 @@ public sealed class SettingsStore
         // Settings files written before a section existed (Phase 2 added "general", Phase 4 added
         // "menuBar", Phase 6 added "desktop") are saved once so the new defaults are written out
         // and easy to discover and edit.
-        if (Existed && (_missingGeneralSection || _missingTaskbarSection || _missingMenuBarSection || _missingDesktopSection || _missingDockStyleVersion))
+        if (Existed && (_missingGeneralSection || _missingTaskbarSection || _missingMenuBarSection || _missingDesktopSection || _dockStyleOutdated))
         {
             try
             {
@@ -35,7 +36,7 @@ public sealed class SettingsStore
     private bool _missingTaskbarSection;
     private bool _missingMenuBarSection;
     private bool _missingDesktopSection;
-    private bool _missingDockStyleVersion;
+    private bool _dockStyleOutdated;
 
     public string DirectoryPath { get; }
     public string FilePath { get; }
@@ -65,7 +66,10 @@ public sealed class SettingsStore
                 _missingTaskbarSection = json.IndexOf("\"taskbar\"", StringComparison.OrdinalIgnoreCase) < 0;
                 _missingMenuBarSection = json.IndexOf("\"menuBar\"", StringComparison.OrdinalIgnoreCase) < 0;
                 _missingDesktopSection = json.IndexOf("\"desktop\"", StringComparison.OrdinalIgnoreCase) < 0;
-                _missingDockStyleVersion = json.IndexOf("\"styleVersion\"", StringComparison.OrdinalIgnoreCase) < 0;
+                _dockStyleOutdated = !Regex.IsMatch(
+                    json,
+                    "\"styleVersion\"\\s*:\\s*" + DockSettings.CurrentStyleVersion + "\\b",
+                    RegexOptions.IgnoreCase);
                 return SettingsJson.Deserialize(json);
             }
         }
