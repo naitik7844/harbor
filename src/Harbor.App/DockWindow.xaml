@@ -19,19 +19,22 @@
     <Grid x:Name="Root"
           MouseMove="OnRootMouseMove"
           MouseLeave="OnRootMouseLeave">
+        <!-- Soft shadow ring around the pill. The pill interior is clipped out so the acrylic
+             backplate window underneath stays untouched; transparent pixels pass clicks through. -->
+        <Grid x:Name="ShadowLayer" IsHitTestVisible="False">
+            <Border x:Name="ShadowShape"
+                    VerticalAlignment="Bottom"
+                    HorizontalAlignment="Center"
+                    Background="Black" />
+        </Grid>
+
+        <!-- Border and hit carrier for the glass: the blur and tint come from DockBackplateWindow
+             (or this border becomes opaque when Windows transparency effects are off). -->
         <Border x:Name="Pill"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Center"
                 BorderThickness="1"
-                BorderBrush="#3DFFFFFF"
-                CornerRadius="22">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#F42B2D35" Offset="0" />
-                    <GradientStop Color="#F61A1B20" Offset="1" />
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
+                CornerRadius="22" />
 
         <controls:DockStrip x:Name="Strip"
                             VerticalAlignment="Stretch"

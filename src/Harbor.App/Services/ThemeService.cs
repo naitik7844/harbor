@@ -19,9 +19,10 @@ public sealed class ThemePalette
     public bool UseAcrylic { get; init; }
     public Color AccentColor { get; init; }
 
-    /// <summary>ABGR tint passed to the acrylic backdrop for the bar and for popups.</summary>
+    /// <summary>ABGR tint passed to the acrylic backdrop for the bar, popups and the Dock.</summary>
     public uint BarTint { get; init; }
     public uint PopupTint { get; init; }
+    public uint DockTint { get; init; }
 
     public Brush Accent { get; init; } = Brushes.DodgerBlue;
     public Brush BarOverlay { get; init; } = Brushes.Transparent;
@@ -44,6 +45,10 @@ public sealed class ThemePalette
     public Brush TileHover { get; init; } = Brushes.Transparent;
     public Brush DialogBackground { get; init; } = Brushes.Black;
     public Brush Danger { get; init; } = Brushes.Red;
+    public Brush DockOpaque { get; init; } = Brushes.Black;
+    public Brush DockBorder { get; init; } = Brushes.Transparent;
+    public Brush DockDotActive { get; init; } = Brushes.White;
+    public Brush DockDotRunning { get; init; } = Brushes.White;
     public Color ShadowColor { get; init; } = Colors.Black;
 }
 
@@ -233,6 +238,7 @@ public sealed class ThemeService : IDisposable
         Accent = Solid(accent),
         BarTint = acrylic ? 0xB81E1E20 : 0xFF26262A,
         PopupTint = acrylic ? 0xD61C1C1E : 0xFF1E1E21,
+        DockTint = acrylic ? 0xAB1B1C21 : 0xFF24242A,
         BarOverlay = acrylic ? Gradient(0x12, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Solid(0xFF26262A),
         BarOpaque = Solid(0xFF26262A),
         BarBorder = Solid(0x1FFFFFFF),
@@ -253,6 +259,10 @@ public sealed class ThemeService : IDisposable
         TileHover = Solid(0x1FFFFFFF),
         DialogBackground = Solid(0xFF242428),
         Danger = Solid(0xFFFF453A),
+        DockOpaque = Solid(0xFF24242A),
+        DockBorder = Solid(0x30FFFFFF),
+        DockDotActive = Solid(0xFFFFFFFF),
+        DockDotRunning = Solid(0xB3FFFFFF),
         ShadowColor = Colors.Black,
     };
 
@@ -264,6 +274,7 @@ public sealed class ThemeService : IDisposable
         Accent = Solid(accent),
         BarTint = acrylic ? 0xB8F2F2F5 : 0xFFECECEF,
         PopupTint = acrylic ? 0xDAF4F4F7 : 0xFFF7F7F9,
+        DockTint = acrylic ? 0xB3F4F4F7 : 0xFFF1F1F4,
         BarOverlay = acrylic ? Gradient(0x4D, 0xFF, 0xFF, 0xFF, 0x14, 0xFF, 0xFF, 0xFF) : Solid(0xFFECECEF),
         BarOpaque = Solid(0xFFECECEF),
         BarBorder = Solid(0x17000000),
@@ -284,6 +295,10 @@ public sealed class ThemeService : IDisposable
         TileHover = Solid(0x1A000000),
         DialogBackground = Solid(0xFFF5F5F7),
         Danger = Solid(0xFFD70015),
+        DockOpaque = Solid(0xFFF1F1F4),
+        DockBorder = Solid(0x1F000000),
+        DockDotActive = Solid(0xFF1D1D1F),
+        DockDotRunning = Solid(0x991D1D1F),
         ShadowColor = Colors.Black,
     };
 

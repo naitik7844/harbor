@@ -29,6 +29,7 @@ public partial class App : Application
     private TrayIconService? _tray;
     private DesktopIconService? _desktopIcons;
     private DispatcherTimer? _desktopTidyTimer;
+    private DispatcherTimer? _dockRefreshTimer;
     private int _desktopIconBusy;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -87,6 +88,7 @@ public partial class App : Application
                 _catalog,
                 _tracker,
                 _icons,
+                _theme,
                 OpenLaunchpad,
                 () => _settingsStore.Settings.General.StartWithWindows,
                 SetStartWithWindows);
@@ -118,6 +120,19 @@ public partial class App : Application
             {
                 _desktopTidyTimer.Start();
             }
+
+            // One-shot follow-up that re-centres the Dock after the shell has settled a work-area
+            // change (taskbar toggle, resolution or scale change). The Dock also listens to
+            // SystemParameters.WorkArea itself; this covers updates that arrive late.
+            _dockRefreshTimer = new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromMilliseconds(650),
+            };
+            _dockRefreshTimer.Tick += (_, _) =>
+            {
+                _dockRefreshTimer?.Stop();
+                _dock?.RefreshPlacement();
+            };
 
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             Log.Info("Harbor started.");
@@ -332,7 +347,10 @@ public partial class App : Application
             _taskbar?.Restore();
         }
 
-        // Moving the taskbar changes the work area: re-tidy the icons below the bar if enabled.
+        // Moving the taskbar changes the work area: re-centre the Dock above it and re-tidy the
+        // icons below the bar if enabled.
+        _dock?.RefreshPlacement();
+        ScheduleDockRefresh();
         if (_settingsStore.Settings.Desktop.AutoTidyIcons)
         {
             ScheduleDesktopTidy(TimeSpan.FromMilliseconds(1100));
@@ -369,12 +387,25 @@ public partial class App : Application
 
         Dispatcher.BeginInvoke(() =>
         {
+            _dock?.RefreshPlacement();
+            ScheduleDockRefresh();
             if (_settingsStore?.Settings.Desktop.AutoTidyIcons == true)
             {
                 // Give the shell a moment to settle the new resolution/scale before planning.
                 ScheduleDesktopTidy(TimeSpan.FromMilliseconds(900));
             }
         });
+    }
+
+    private void ScheduleDockRefresh()
+    {
+        if (_dockRefreshTimer is null)
+        {
+            return;
+        }
+
+        _dockRefreshTimer.Stop();
+        _dockRefreshTimer.Start();
     }
 
     private void SetAutoTidyDesktopIcons(bool enabled, bool tidyNow)
@@ -547,6 +578,7 @@ public partial class App : Application
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _desktopTidyTimer?.Stop();
+        _dockRefreshTimer?.Stop();
         _listener?.Join(500);
         _tray?.Dispose();
         _trafficLights?.Dispose();

@@ -1,20 +1,32 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using Harbor.App.Services;
 
 namespace Harbor.App.Controls;
 
 /// <summary>Draws one dock icon (at its current magnified size) plus its running indicator.</summary>
 internal sealed class DockItemElement : FrameworkElement
 {
-    private static readonly Brush DotActiveBrush = Frozen(Color.FromArgb(255, 255, 255, 255));
-    private static readonly Brush DotRunningBrush = Frozen(Color.FromArgb(175, 255, 255, 255));
+    private static readonly Brush DefaultDotActive = Frozen(Color.FromArgb(255, 255, 255, 255));
+    private static readonly Brush DefaultDotRunning = Frozen(Color.FromArgb(175, 255, 255, 255));
+
+    private Brush _dotActive = DefaultDotActive;
+    private Brush _dotRunning = DefaultDotRunning;
 
     public ImageSource? Icon { get; set; }
     public bool IsRunning { get; set; }
     public bool IsActive { get; set; }
 
     public event EventHandler? Clicked;
+
+    /// <summary>Running indicator colours follow the bar/Dock palette (dark ink on a light Dock).</summary>
+    public void ApplyTheme(ThemePalette palette)
+    {
+        _dotActive = palette.DockDotActive;
+        _dotRunning = palette.DockDotRunning;
+        InvalidateVisual();
+    }
 
     public DockItemElement()
     {
@@ -49,7 +61,7 @@ internal sealed class DockItemElement : FrameworkElement
         {
             var radius = 2.3;
             var center = new Point(ActualWidth / 2.0, ActualHeight - 5.5);
-            drawingContext.DrawEllipse(IsActive ? DotActiveBrush : DotRunningBrush, null, center, radius, radius);
+            drawingContext.DrawEllipse(IsActive ? _dotActive : _dotRunning, null, center, radius, radius);
         }
     }
 

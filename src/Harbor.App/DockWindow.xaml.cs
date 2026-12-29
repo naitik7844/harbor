@@ -1,9 +1,11 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using Harbor.App.Controls;
 using Harbor.App.Interop;
 using Harbor.App.Services;
@@ -13,29 +15,42 @@ namespace Harbor.App;
 
 public partial class DockWindow : Window, IDisposable
 {
-    // No drop shadow effect: it would give the layered window non-zero alpha outside the pill,
-    // and for a layered window any non-zero alpha is hit-testable. Keeping every painted pixel
-    // inside the pill (plus the icons when magnified) lets Windows pass clicks through cleanly.
-    private const double ShadowSide = 0;
-    private const double ShadowBottom = 0;
+    // The layered window is transparent except for the pill, the icons (including the room they
+    // need when magnified) and the soft shadow ring around the pill; WM_NCHITTEST lets the mouse
+    // pass through every non-interactive pixel so the Dock never swallows clicks meant for the
+    // window underneath.
+    private const double ShadowSide = 16;
+    private const double ShadowBottom = 16;
     private const double TopPad = 8;
     private const double DotZone = 12;
     private const double BottomPad = 6;
     private const double TopSpare = 4;
 
+    // WPF hit-tests layered windows per pixel, so the pill needs an almost invisible carrier for
+    // the whole surface to be clickable above the acrylic backplate (same trick as BarPopup).
+    private static readonly Brush HitCarrier = Frozen(0x01, 0x00, 0x00, 0x00);
+
     private readonly SettingsStore _settingsStore;
     private readonly AppCatalogService _catalog;
     private readonly WindowTrackerService _tracker;
     private readonly IconService _icons;
+    private readonly ThemeService _theme;
     private readonly Action _openLaunchpad;
     private readonly Func<bool> _getStartWithWindows;
     private readonly Action<bool> _setStartWithWindows;
     private readonly List<DockItem> _items = [];
+    private readonly DockBackplateWindow _backplate;
+    private readonly DropShadowEffect _shadowEffect;
 
     private HwndSource? _source;
     private MenuItem? _startWithWindowsItem;
     private double[] _currentScales = [];
     private double[] _targetScales = [];
+    private double _pillX;
+    private double _pillY;
+    private double _pillW;
+    private double _pillH;
+    private double _pillRadius = 22;
     private bool _animating;
     private bool _suppressed;
     private bool _disposed;
@@ -45,6 +60,7 @@ public partial class DockWindow : Window, IDisposable
         AppCatalogService catalog,
         WindowTrackerService tracker,
         IconService icons,
+        ThemeService theme,
         Action openLaunchpad,
         Func<bool> getStartWithWindows,
         Action<bool> setStartWithWindows)
@@ -53,17 +69,33 @@ public partial class DockWindow : Window, IDisposable
         _catalog = catalog;
         _tracker = tracker;
         _icons = icons;
+        _theme = theme;
         _openLaunchpad = openLaunchpad;
         _getStartWithWindows = getStartWithWindows;
         _setStartWithWindows = setStartWithWindows;
 
         InitializeComponent();
 
+        _shadowEffect = new DropShadowEffect
+        {
+            BlurRadius = 22,
+            ShadowDepth = 4,
+            Direction = 270,
+            Opacity = 0.48,
+            Color = Colors.Black,
+            RenderingBias = RenderingBias.Quality,
+        };
+        ShadowShape.Effect = _shadowEffect;
+        _backplate = new DockBackplateWindow(theme);
+
         SourceInitialized += OnSourceInitialized;
         Closed += (_, _) => Dispose();
         _tracker.Changed += OnTrackerChanged;
+        _theme.Changed += OnThemeChanged;
+        SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
         ContextMenu = BuildBackgroundMenu();
 
+        ApplyTheme();
         RebuildItems(force: true);
     }
 
@@ -77,6 +109,9 @@ public partial class DockWindow : Window, IDisposable
         _disposed = true;
         StopAnimation();
         _tracker.Changed -= OnTrackerChanged;
+        _theme.Changed -= OnThemeChanged;
+        SystemParameters.StaticPropertyChanged -= OnSystemParametersChanged;
+        _backplate.Dispose();
         _source?.RemoveHook(WndProc);
         _source = null;
         GC.SuppressFinalize(this);
@@ -92,6 +127,116 @@ public partial class DockWindow : Window, IDisposable
 
         _source = HwndSource.FromHwnd(hwnd);
         _source?.AddHook(WndProc);
+        SyncBackplate();
+    }
+
+    private void OnThemeChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(OnThemeChanged);
+            return;
+        }
+
+        ApplyTheme();
+        SyncBackplate();
+    }
+
+    private void OnSystemParametersChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(e.PropertyName)
+            && !e.PropertyName.Equals(nameof(SystemParameters.WorkArea), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(RefreshPlacement);
+    }
+
+    /// <summary>Re-centres the Dock on the work area after a resolution, scale or taskbar change.</summary>
+    public void RefreshPlacement()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(RefreshPlacement);
+            return;
+        }
+
+        ApplyLayout(CurrentOrUnitScales());
+    }
+
+    private void ApplyTheme()
+    {
+        var palette = _theme.Palette;
+        Pill.BorderBrush = palette.DockBorder;
+        Pill.Background = palette.UseAcrylic ? HitCarrier : palette.DockOpaque;
+        _shadowEffect.Color = palette.ShadowColor;
+        _shadowEffect.Opacity = palette.Theme == AppTheme.Light ? 0.26 : 0.48;
+
+        foreach (UIElement child in Strip.Children)
+        {
+            if (child is DockItemElement item)
+            {
+                item.ApplyTheme(palette);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Shows, positions or hides the acrylic backplate for the current pill rectangle and keeps
+    /// it directly below the Dock window in the topmost band.
+    /// </summary>
+    private void SyncBackplate()
+    {
+        if (_disposed || _backplate is null)
+        {
+            return;
+        }
+
+        if (!_theme.Palette.UseAcrylic || Visibility != Visibility.Visible || _source is null || _pillW <= 0 || _pillH <= 0)
+        {
+            _backplate.HideBackplate();
+            return;
+        }
+
+        var shown = _backplate.ShowAt(Left + _pillX, Top + _pillY, _pillW, _pillH, _pillRadius);
+        if (shown)
+        {
+            var dockHwnd = new WindowInteropHelper(this).Handle;
+            if (dockHwnd != nint.Zero)
+            {
+                NativeMethods.SetWindowPos(
+                    _backplate.Handle,
+                    dockHwnd,
+                    0,
+                    0,
+                    0,
+                    0,
+                    NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+            }
+        }
+    }
+
+    private static Brush Frozen(byte a, byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        brush.Freeze();
+        return brush;
     }
 
     /// <summary>
@@ -200,6 +345,8 @@ public partial class DockWindow : Window, IDisposable
         {
             Visibility = target;
         }
+
+        SyncBackplate();
     }
 
     /// <summary>
@@ -337,6 +484,7 @@ public partial class DockWindow : Window, IDisposable
             ToolTipService.SetPlacement(element, PlacementMode.Top);
             ToolTipService.SetVerticalOffset(element, -10);
             ToolTipService.SetHorizontalOffset(element, 0);
+            element.ApplyTheme(_theme.Palette);
 
             var captured = item;
             element.Clicked += (_, _) => OnItemClicked(captured);
@@ -496,15 +644,16 @@ public partial class DockWindow : Window, IDisposable
 
         // The window itself stays a fixed size for the current item count so per-frame hover
         // animation only re-arranges visuals. Fully transparent pixels of the layered window
-        // pass mouse input through to windows underneath, so the spare width is harmless.
+        // pass mouse input through to windows underneath, so the spare width is harmless. The
+        // side/bottom margins leave room for the soft shadow and the top spare for magnified icons.
         var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
         var maxTotal = bases.Length > 0
             ? DockLayout.MaxScaledWidth(bases, dock.Spacing, dock.MaxScale, influence)
             : 0;
         var windowWidth = Math.Max(160, maxTotal + 2 * (ShadowSide + dock.Padding) + 8);
-        var windowHeight = ShadowBottom + pillHeight + extraTop;
+        var windowHeight = pillHeight + extraTop + ShadowBottom;
 
-        if (Math.Abs(Width - windowWidth) > 0.01 || Math.Abs(Height - windowHeight) > 0.01)
+        if (double.IsNaN(Width) || Math.Abs(Width - windowWidth) > 0.01 || Math.Abs(Height - windowHeight) > 0.01)
         {
             Width = windowWidth;
             Height = windowHeight;
@@ -519,6 +668,15 @@ public partial class DockWindow : Window, IDisposable
         Pill.Margin = new Thickness(0, 0, 0, ShadowBottom);
         Pill.CornerRadius = new CornerRadius(dock.CornerRadius);
 
+        ShadowShape.Width = pillWidth;
+        ShadowShape.Height = pillHeight;
+        ShadowShape.Margin = new Thickness(0, 0, 0, ShadowBottom);
+        ShadowShape.CornerRadius = new CornerRadius(dock.CornerRadius);
+
+        var pillLeft = (windowWidth - pillWidth) / 2.0;
+        var pillTop = windowHeight - ShadowBottom - pillHeight;
+        UpdateShadowClip(windowWidth, windowHeight, pillLeft, pillTop, pillWidth, pillHeight, dock.CornerRadius);
+
         Strip.Margin = new Thickness(0, 0, 0, ShadowBottom);
         Strip.IconSize = dock.IconSize;
         Strip.Spacing = dock.Spacing;
@@ -526,11 +684,40 @@ public partial class DockWindow : Window, IDisposable
         Strip.ItemBottomOffset = DotZone;
         Strip.Scales = scales;
 
+        // Anchor the glass pill (not the window edge) the configured margin above the work-area
+        // bottom; the shadow margin below the pill may run past the screen edge like a real Dock.
         var workArea = SystemParameters.WorkArea;
         Left = workArea.Left + (workArea.Width - windowWidth) / 2.0;
-        Top = workArea.Bottom - windowHeight - dock.BottomMargin;
+        Top = workArea.Bottom - windowHeight - dock.BottomMargin + ShadowBottom;
+
+        _pillX = pillLeft;
+        _pillY = pillTop;
+        _pillW = pillWidth;
+        _pillH = pillHeight;
+        _pillRadius = dock.CornerRadius;
 
         UpdateLayout();
+        SyncBackplate();
+    }
+
+    /// <summary>
+    /// Clips the shadow layer to a ring around the pill so the soft shadow spills outside the
+    /// glass while the pill interior stays fully transparent for the acrylic backplate.
+    /// </summary>
+    private void UpdateShadowClip(
+        double windowWidth,
+        double windowHeight,
+        double pillLeft,
+        double pillTop,
+        double pillWidth,
+        double pillHeight,
+        double radius)
+    {
+        var outer = new RectangleGeometry(new Rect(0, 0, windowWidth, windowHeight));
+        var hole = new RectangleGeometry(new Rect(pillLeft, pillTop, pillWidth, pillHeight), radius, radius);
+        var ring = new CombinedGeometry(GeometryCombineMode.Exclude, outer, hole);
+        ring.Freeze();
+        ShadowLayer.Clip = ring;
     }
 
     private ContextMenu BuildItemMenu(DockItem item)
