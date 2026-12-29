@@ -135,6 +135,13 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     }
 
     /// <summary>
+    /// True while a bar surface (menu, right-hand panel or Launchpad) is covering the screen.
+    /// The traffic-light overlay hides meanwhile so it never floats above an open popup.
+    /// </summary>
+    public bool IsOverlaySuppressed
+        => _launchpadOpen || _openMenuId is not null || _menuPopup.IsOpen || _openPanelId is not null || _panelPopup.IsOpen;
+
+    /// <summary>
     /// Keeps the bar visible over Launchpad (which covers the work area and is topmost). While
     /// Launchpad is open the bar shows "Launchpad" as the active app, like macOS does.
     /// </summary>

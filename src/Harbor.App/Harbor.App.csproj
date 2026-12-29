@@ -32,9 +32,9 @@
     <RootNamespace>Harbor.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\harbor.ico</ApplicationIcon>
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Product>Harbor</Product>
-    <Description>macOS-inspired Dock, top bar and Launchpad for Windows 11.</Description>
+    <Description>macOS-inspired menu bar, Dock and Launchpad for Windows 11.</Description>
     <!-- WPF needs PerMonitorV2 declared in app.manifest; the WinForms analyzer asks for it to move
          to Application.SetHighDpiMode, which only applies to WinForms UI. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>

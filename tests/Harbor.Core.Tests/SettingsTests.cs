@@ -54,14 +54,33 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Menu_bar_settings_default_to_showing_traffic_lights()
+    {
+        var defaults = new HarborSettings();
+        defaults.Normalize();
+        Assert.True(defaults.MenuBar.ShowWindowTrafficLights);
+
+        // Settings files written before Phase 4 have no "menuBar" section and must inherit the default.
+        var legacy = SettingsJson.Deserialize("{\"general\":{\"startWithWindows\":true},\"dock\":{\"iconSize\":60}}");
+        Assert.True(legacy.MenuBar.ShowWindowTrafficLights);
+
+        var disabled = new HarborSettings { MenuBar = new MenuBarSettings { ShowWindowTrafficLights = false } };
+        var json = SettingsJson.Serialize(disabled);
+        Assert.Contains("\"menuBar\"", json);
+        Assert.False(SettingsJson.Deserialize(json).MenuBar.ShowWindowTrafficLights);
+    }
+
+    [Fact]
     public void Null_sections_are_replaced_during_normalize()
     {
-        var settings = SettingsJson.Deserialize("{\"general\":null,\"dock\":null,\"launcher\":null,\"pinnedApps\":null}");
+        var settings = SettingsJson.Deserialize("{\"general\":null,\"menuBar\":null,\"dock\":null,\"launcher\":null,\"pinnedApps\":null}");
         Assert.NotNull(settings.General);
+        Assert.NotNull(settings.MenuBar);
         Assert.NotNull(settings.Dock);
         Assert.NotNull(settings.Launcher);
         Assert.NotNull(settings.PinnedApps);
         Assert.True(settings.General.StartWithWindows);
+        Assert.True(settings.MenuBar.ShowWindowTrafficLights);
     }
 
     [Fact]

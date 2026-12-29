@@ -6,6 +6,7 @@ namespace Harbor.Core;
 public sealed class HarborSettings
 {
     public GeneralSettings General { get; set; } = new();
+    public MenuBarSettings MenuBar { get; set; } = new();
     public DockSettings Dock { get; set; } = new();
     public LauncherSettings Launcher { get; set; } = new();
     public List<PinnedApp> PinnedApps { get; set; } = [];
@@ -13,12 +14,24 @@ public sealed class HarborSettings
     public void Normalize()
     {
         General ??= new GeneralSettings();
+        MenuBar ??= new MenuBarSettings();
         Dock ??= new DockSettings();
         Launcher ??= new LauncherSettings();
         PinnedApps ??= [];
         General.Normalize();
+        MenuBar.Normalize();
         Dock.Normalize();
         Launcher.Normalize();
+    }
+}
+
+public sealed class MenuBarSettings
+{
+    /// <summary>Draw macOS-style traffic-light buttons over the caption of the foreground window.</summary>
+    public bool ShowWindowTrafficLights { get; set; } = true;
+
+    public void Normalize()
+    {
     }
 }
 

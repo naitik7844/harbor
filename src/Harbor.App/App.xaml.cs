@@ -23,6 +23,7 @@ public partial class App : Application
     private DockWindow? _dock;
     private TopBarWindow? _bar;
     private LaunchpadWindow? _launchpad;
+    private MenuBar.TrafficLightsWindow? _trafficLights;
     private TrayIconService? _tray;
 
     protected override void OnStartup(StartupEventArgs e)
@@ -77,6 +78,10 @@ public partial class App : Application
             _bar = new TopBarWindow(_settingsStore, _catalog, _tracker, _icons, _theme, OpenLaunchpad);
             _launchpad = new LaunchpadWindow(_catalog, _tracker, _icons);
             _launchpad.Dismissed += OnLaunchpadDismissed;
+
+            _trafficLights = new MenuBar.TrafficLightsWindow(
+                () => _bar?.IsOverlaySuppressed == true || _launchpad?.IsOpen == true,
+                _settingsStore.Settings.MenuBar.ShowWindowTrafficLights);
 
             _dock.Show();
             _bar.Show();
@@ -158,6 +163,15 @@ public partial class App : Application
         startWithWindows.Click += (_, _) => SetStartWithWindows(startWithWindows.IsChecked);
         menu.Items.Add(startWithWindows);
 
+        var trafficLights = new MenuItem
+        {
+            Header = "Window Traffic Lights",
+            IsCheckable = true,
+            IsChecked = _settingsStore?.Settings.MenuBar.ShowWindowTrafficLights ?? true,
+        };
+        trafficLights.Click += (_, _) => SetShowWindowTrafficLights(trafficLights.IsChecked);
+        menu.Items.Add(trafficLights);
+
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "Exit Harbor", ExitHarbor);
         return menu;
@@ -203,6 +217,31 @@ public partial class App : Application
         }
 
         AutoStartService.Sync(enabled, AutoStartService.CurrentExecutablePath);
+    }
+
+    private void SetShowWindowTrafficLights(bool enabled)
+    {
+        if (_settingsStore is null)
+        {
+            return;
+        }
+
+        if (_settingsStore.Settings.MenuBar.ShowWindowTrafficLights == enabled)
+        {
+            return;
+        }
+
+        _settingsStore.Settings.MenuBar.ShowWindowTrafficLights = enabled;
+        try
+        {
+            _settingsStore.Save();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not save settings", ex);
+        }
+
+        _trafficLights?.SetEnabled(enabled);
     }
 
     private void StartActivationListener()
@@ -279,6 +318,7 @@ public partial class App : Application
 
         _listener?.Join(500);
         _tray?.Dispose();
+        _trafficLights?.Dispose();
         _launchpad?.Dispose();
         _bar?.Dispose();
         _theme?.Dispose();
