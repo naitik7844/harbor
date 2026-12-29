@@ -17,7 +17,7 @@ public sealed class SettingsStore
 
         // Settings files written before a section existed (Phase 2 added "general", Phase 4 added
         // "menuBar") are saved once so the new defaults are written out and easy to discover and edit.
-        if (Existed && (_missingGeneralSection || _missingMenuBarSection))
+        if (Existed && (_missingGeneralSection || _missingTaskbarSection || _missingMenuBarSection))
         {
             try
             {
@@ -31,6 +31,7 @@ public sealed class SettingsStore
     }
 
     private bool _missingGeneralSection;
+    private bool _missingTaskbarSection;
     private bool _missingMenuBarSection;
 
     public string DirectoryPath { get; }
@@ -58,6 +59,7 @@ public sealed class SettingsStore
             {
                 var json = File.ReadAllText(FilePath, Encoding.UTF8);
                 _missingGeneralSection = json.IndexOf("\"general\"", StringComparison.OrdinalIgnoreCase) < 0;
+                _missingTaskbarSection = json.IndexOf("\"taskbar\"", StringComparison.OrdinalIgnoreCase) < 0;
                 _missingMenuBarSection = json.IndexOf("\"menuBar\"", StringComparison.OrdinalIgnoreCase) < 0;
                 return SettingsJson.Deserialize(json);
             }

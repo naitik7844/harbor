@@ -141,6 +141,9 @@ internal static class NativeMethods
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint RegisterWindowMessage(string lpString);
+
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
     public const uint SHGFI_ICON = 0x000000100;

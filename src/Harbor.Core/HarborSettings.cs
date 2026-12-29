@@ -6,6 +6,7 @@ namespace Harbor.Core;
 public sealed class HarborSettings
 {
     public GeneralSettings General { get; set; } = new();
+    public TaskbarSettings Taskbar { get; set; } = new();
     public MenuBarSettings MenuBar { get; set; } = new();
     public DockSettings Dock { get; set; } = new();
     public LauncherSettings Launcher { get; set; } = new();
@@ -14,14 +15,30 @@ public sealed class HarborSettings
     public void Normalize()
     {
         General ??= new GeneralSettings();
+        Taskbar ??= new TaskbarSettings();
         MenuBar ??= new MenuBarSettings();
         Dock ??= new DockSettings();
         Launcher ??= new LauncherSettings();
         PinnedApps ??= [];
         General.Normalize();
+        Taskbar.Normalize();
         MenuBar.Normalize();
         Dock.Normalize();
         Launcher.Normalize();
+    }
+}
+
+public sealed class TaskbarSettings
+{
+    /// <summary>
+    /// Move the native Windows taskbar to the bottom edge and auto-hide it so Harbor's menu bar
+    /// owns the top edge. The previous taskbar state is backed up and restored when Harbor exits
+    /// or this is turned off (tray menu).
+    /// </summary>
+    public bool AutoHideNative { get; set; } = true;
+
+    public void Normalize()
+    {
     }
 }
 

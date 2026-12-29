@@ -40,6 +40,17 @@ public class TopBarTests
         Assert.Equal(expectedSeconds, TopBar.TimeUntilNextMinute(now).TotalSeconds, precision: 6);
     }
 
+    [Theory]
+    [InlineData(30, 1.0, 30)]
+    [InlineData(30, 1.25, 38)]
+    [InlineData(30, 1.5, 45)]
+    [InlineData(30, 1.75, 53)]
+    [InlineData(30, 0, 30)]
+    public void BandPixels_matches_the_bar_height_at_each_display_scale(double dip, double scale, int expected)
+    {
+        Assert.Equal(expected, TopBar.BandPixels(dip, scale));
+    }
+
     [Fact]
     public void FromGroups_returns_the_active_window_with_title_and_app_name()
     {

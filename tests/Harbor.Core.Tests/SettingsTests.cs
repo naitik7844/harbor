@@ -71,11 +71,30 @@ public class SettingsTests
     }
 
     [Fact]
+    public void Taskbar_settings_default_to_auto_hiding_the_native_taskbar()
+    {
+        var defaults = new HarborSettings();
+        defaults.Normalize();
+        Assert.True(defaults.Taskbar.AutoHideNative);
+
+        // Settings files written before the taskbar integration have no "taskbar" section.
+        var legacy = SettingsJson.Deserialize("{\"general\":{\"startWithWindows\":true},\"dock\":{\"iconSize\":60}}");
+        Assert.True(legacy.Taskbar.AutoHideNative);
+
+        var disabled = new HarborSettings { Taskbar = new TaskbarSettings { AutoHideNative = false } };
+        var json = SettingsJson.Serialize(disabled);
+        Assert.Contains("\"taskbar\"", json);
+        Assert.False(SettingsJson.Deserialize(json).Taskbar.AutoHideNative);
+    }
+
+    [Fact]
     public void Null_sections_are_replaced_during_normalize()
     {
-        var settings = SettingsJson.Deserialize("{\"general\":null,\"menuBar\":null,\"dock\":null,\"launcher\":null,\"pinnedApps\":null}");
+        var settings = SettingsJson.Deserialize("{\"general\":null,\"taskbar\":null,\"menuBar\":null,\"dock\":null,\"launcher\":null,\"pinnedApps\":null}");
         Assert.NotNull(settings.General);
+        Assert.NotNull(settings.Taskbar);
         Assert.NotNull(settings.MenuBar);
+        Assert.True(settings.Taskbar.AutoHideNative);
         Assert.NotNull(settings.Dock);
         Assert.NotNull(settings.Launcher);
         Assert.NotNull(settings.PinnedApps);

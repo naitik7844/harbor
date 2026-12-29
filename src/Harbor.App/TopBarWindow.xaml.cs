@@ -25,6 +25,7 @@ namespace Harbor.App;
 public partial class TopBarWindow : Window, IDisposable, IPanelActions
 {
     public const double BarHeight = 30;
+    private const uint WmAppBarCallback = 0x8000 + 0x51;
     private const int NetworkPollTicks = 5;
     private const int WifiPanelPollTicks = 3;
     private const int BluetoothPanelPollTicks = 5;
@@ -38,6 +39,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private readonly ThemeService _theme;
     private readonly Action _openLaunchpad;
     private readonly DispatcherTimer _clockTimer;
+    private readonly DispatcherTimer _bandWatchdog;
     private readonly SystemStatusService _systemStatus = new();
     private readonly DispatcherTimer _statusTimer;
     private readonly BarMenuPopup _menuPopup;
@@ -72,6 +74,12 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private string _menuKey = "";
     private string? _openMenuId;
     private nint _settingsWindow;
+    private AppBarRegistration? _appBar;
+    private HwndSource? _source;
+    private RECT _band;
+    private uint _taskbarCreatedMessage;
+    private bool _bandValid;
+    private bool _appBarReleased;
     private bool _statusApplied;
     private int _statusTicks;
     private bool _launchpadOpen;
@@ -109,14 +117,25 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
 
         _theme.Changed += OnThemeChanged;
         SourceInitialized += OnSourceInitialized;
+        Closing += (_, _) => ReleaseAppBar();
         Closed += (_, _) => Dispose();
         _tracker.Changed += OnTrackerChanged;
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
 
+        // Explorer drops every AppBar when it restarts (and broadcasts TaskbarCreated before it is
+        // ready to accept registrations again), so a slow watchdog re-reserves the band whenever
+        // the work area no longer starts at it.
+        _bandWatchdog = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(1500),
+        };
+        _bandWatchdog.Tick += (_, _) => CheckBand();
+        _bandWatchdog.Start();
+
         _clockTimer = new DispatcherTimer(DispatcherPriority.Background);
         _clockTimer.Tick += (_, _) => UpdateClock();
         UpdateClock();
-        Reposition();
+        Reposition(force: false);
         UpdateActiveApp();
         RefreshVisibility();
 
@@ -140,6 +159,24 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     /// </summary>
     public bool IsOverlaySuppressed
         => _launchpadOpen || _openMenuId is not null || _menuPopup.IsOpen || _openPanelId is not null || _panelPopup.IsOpen;
+
+    /// <summary>
+    /// Bottom edge of the bar in physical pixels. The AppBar band reserves exactly this strip, so
+    /// the work area (and every maximized window) starts here.
+    /// </summary>
+    public int BarBottomPixels
+    {
+        get
+        {
+            if (_bandValid)
+            {
+                return _band.Bottom;
+            }
+
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return TopBar.BandPixels(BarHeight, dpi.DpiScaleY);
+        }
+    }
 
     /// <summary>
     /// Keeps the bar visible over Launchpad (which covers the work area and is topmost). While
@@ -220,6 +257,8 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         }
 
         _disposed = true;
+        ReleaseAppBar();
+        _bandWatchdog.Stop();
         _clockTimer.Stop();
         _statusTimer.Stop();
         _wifiSettleTimer.Stop();
@@ -252,6 +291,110 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         exStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
         NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, (nint)exStyle);
         ApplyBackdrop();
+
+        // From here on the bar is a real AppBar: it reserves the top strip so the work area,
+        // maximized windows, desktop icons and the Launchpad start below the bar.
+        _source = HwndSource.FromHwnd(hwnd);
+        _source?.AddHook(WndProc);
+        _taskbarCreatedMessage = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+        Reposition(force: true);
+    }
+
+    private void ReleaseAppBar()
+    {
+        if (_appBarReleased)
+        {
+            return;
+        }
+
+        _appBarReleased = true;
+        if (_source is not null)
+        {
+            _source.RemoveHook(WndProc);
+            _source = null;
+        }
+
+        _appBar?.Remove();
+        _appBar = null;
+        _bandValid = false;
+    }
+
+    private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
+    {
+        if (msg == (int)WmAppBarCallback)
+        {
+            if ((uint)wParam == AppBarNative.ABN_POSCHANGED)
+            {
+                // The shell moved the taskbar or another AppBar took space: negotiate the band again.
+                Dispatcher.BeginInvoke(() => Reposition(force: true));
+            }
+
+            return nint.Zero;
+        }
+
+        if (_taskbarCreatedMessage != 0 && (uint)msg == _taskbarCreatedMessage)
+        {
+            Dispatcher.BeginInvoke(OnTaskbarCreated);
+        }
+
+        return nint.Zero;
+    }
+
+    private void OnTaskbarCreated()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Explorer restarted and forgot every AppBar: register again and re-reserve the band.
+        ReclaimBand();
+    }
+
+    private void ReclaimBand()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _appBar?.Reset();
+        _bandValid = false;
+        Reposition(force: true);
+    }
+
+    /// <summary>
+    /// Re-reserve the band if the shell stopped honoring it (Explorer restart, another AppBar
+    /// moved above Harbor, a display change). Does nothing while the work area starts at the band.
+    /// </summary>
+    private void CheckBand()
+    {
+        if (_disposed || !_bandValid)
+        {
+            return;
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1;
+        var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1;
+        var workArea = SystemParameters.WorkArea;
+        var heightPx = TopBar.BandPixels(BarHeight, scaleY);
+        var reserved = _band.Bottom - _band.Top == heightPx
+            && Math.Abs(workArea.Left * scaleX - _band.Left) <= 1.5
+            && Math.Abs(workArea.Top * scaleY - _band.Bottom) <= 1.5;
+        if (!reserved)
+        {
+            ReclaimBand();
+        }
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (!_disposed)
+        {
+            Reposition(force: true);
+        }
     }
 
     private void OnThemeChanged()
@@ -303,21 +446,78 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             return;
         }
 
-        Dispatcher.BeginInvoke(Reposition);
+        Dispatcher.BeginInvoke(() => Reposition(force: false));
     }
 
-    private void Reposition()
+    /// <summary>
+    /// Registers/reserves the top band as an AppBar and places the bar window on it. The band is
+    /// the full width of the primary monitor, <see cref="BarHeight"/> DIP tall at the current
+    /// display scale, and starts at the top of the monitor — unless another AppBar (for example
+    /// a visible top-docked taskbar when auto-hide is turned off) already occupies the top, in
+    /// which case the shell pushes Harbor's band below it.
+    /// </summary>
+    private void Reposition(bool force)
     {
         if (_disposed)
         {
             return;
         }
 
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1;
+        var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1;
+        var monitor = NativeMethods.GetPrimaryMonitorBounds();
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero)
+        {
+            // No handle yet (constructor): sit on the top edge; SourceInitialized reserves the band.
+            Left = monitor.Left / scaleX;
+            Top = monitor.Top / scaleY;
+            Width = Math.Max(320, (monitor.Right - monitor.Left) / scaleX);
+            Height = BarHeight;
+            return;
+        }
+
+        var heightPx = TopBar.BandPixels(BarHeight, scaleY);
         var workArea = SystemParameters.WorkArea;
-        Left = workArea.Left;
-        Top = workArea.Top;
-        Width = Math.Max(320, workArea.Width);
-        Height = BarHeight;
+
+        // Our own SETPOS changes the work area; when the work area already starts at the band we
+        // reserved (and nothing else asked for a re-negotiation) there is nothing to re-query.
+        var workAreaMatches = _bandValid
+            && _band.Bottom - _band.Top == heightPx
+            && Math.Abs(workArea.Left * scaleX - _band.Left) <= 1.5
+            && Math.Abs(workArea.Top * scaleY - _band.Bottom) <= 1.5;
+
+        if (force || !workAreaMatches)
+        {
+            _appBar ??= new AppBarRegistration(hwnd, WmAppBarCallback);
+            _band = _appBar.ReserveTopBand(monitor.Left, monitor.Top, monitor.Right, heightPx);
+            _bandValid = true;
+        }
+
+        var left = _band.Left / scaleX;
+        var top = _band.Top / scaleY;
+        var width = Math.Max(320, (_band.Right - _band.Left) / scaleX);
+        if (Math.Abs(Left - left) > 0.01)
+        {
+            Left = left;
+        }
+
+        if (Math.Abs(Top - top) > 0.01)
+        {
+            Top = top;
+        }
+
+        if (Math.Abs(Width - width) > 0.01)
+        {
+            Width = width;
+        }
+
+        if (Math.Abs(Height - BarHeight) > 0.01)
+        {
+            Height = BarHeight;
+        }
     }
 
     private void UpdateClock()

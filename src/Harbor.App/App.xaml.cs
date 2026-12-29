@@ -16,6 +16,7 @@ public partial class App : Application
     private volatile bool _exiting;
 
     private SettingsStore? _settingsStore;
+    private TaskbarService? _taskbar;
     private ThemeService? _theme;
     private AppCatalogService? _catalog;
     private WindowTrackerService? _tracker;
@@ -67,6 +68,16 @@ public partial class App : Application
 
             SyncStartWithWindows();
 
+            // Make Harbor's bar the only bar at the top edge: the native taskbar moves to the
+            // bottom and auto-hides (recoverable at the bottom edge, and restored when Harbor
+            // exits or the tray option is turned off). Must happen before the bar is shown so it
+            // reserves the top strip from the first frame.
+            _taskbar = new TaskbarService();
+            if (_settingsStore.Settings.Taskbar.AutoHideNative)
+            {
+                _taskbar.Apply();
+            }
+
             _dock = new DockWindow(
                 _settingsStore,
                 _catalog,
@@ -81,7 +92,8 @@ public partial class App : Application
 
             _trafficLights = new MenuBar.TrafficLightsWindow(
                 () => _bar?.IsOverlaySuppressed == true || _launchpad?.IsOpen == true,
-                _settingsStore.Settings.MenuBar.ShowWindowTrafficLights);
+                _settingsStore.Settings.MenuBar.ShowWindowTrafficLights,
+                () => _bar?.BarBottomPixels ?? 0);
 
             _dock.Show();
             _bar.Show();
@@ -172,6 +184,15 @@ public partial class App : Application
         trafficLights.Click += (_, _) => SetShowWindowTrafficLights(trafficLights.IsChecked);
         menu.Items.Add(trafficLights);
 
+        var autoHideTaskbar = new MenuItem
+        {
+            Header = "Auto-hide Windows Taskbar",
+            IsCheckable = true,
+            IsChecked = _settingsStore?.Settings.Taskbar.AutoHideNative ?? true,
+        };
+        autoHideTaskbar.Click += (_, _) => SetAutoHideNativeTaskbar(autoHideTaskbar.IsChecked);
+        menu.Items.Add(autoHideTaskbar);
+
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "Exit Harbor", ExitHarbor);
         return menu;
@@ -242,6 +263,38 @@ public partial class App : Application
         }
 
         _trafficLights?.SetEnabled(enabled);
+    }
+
+    private void SetAutoHideNativeTaskbar(bool enabled)
+    {
+        if (_settingsStore is null)
+        {
+            return;
+        }
+
+        if (_settingsStore.Settings.Taskbar.AutoHideNative == enabled)
+        {
+            return;
+        }
+
+        _settingsStore.Settings.Taskbar.AutoHideNative = enabled;
+        try
+        {
+            _settingsStore.Save();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not save settings", ex);
+        }
+
+        if (enabled)
+        {
+            _taskbar?.Apply();
+        }
+        else
+        {
+            _taskbar?.Restore();
+        }
     }
 
     private void StartActivationListener()
@@ -321,6 +374,7 @@ public partial class App : Application
         _trafficLights?.Dispose();
         _launchpad?.Dispose();
         _bar?.Dispose();
+        _taskbar?.Restore();
         _theme?.Dispose();
         _dock?.Dispose();
         _tracker?.Stop();

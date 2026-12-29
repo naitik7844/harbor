@@ -23,6 +23,13 @@ public static class TopBar
     public static string FormatDate(DateTime now, CultureInfo? culture = null)
         => now.ToString(DateFormat, culture ?? CultureInfo.CurrentCulture);
 
+    /// <summary>
+    /// Height in physical pixels of the bar's reserved top band (AppBar) at a display scale.
+    /// 30 DIP is 38 px at 125 %, so the shell reserves the same strip the bar paints.
+    /// </summary>
+    public static int BandPixels(double heightDip, double scale)
+        => Math.Max(1, (int)Math.Round(heightDip * (scale > 0 ? scale : 1.0), MidpointRounding.AwayFromZero));
+
     /// <summary>Time left until the clock text changes (the next whole minute).</summary>
     public static TimeSpan TimeUntilNextMinute(DateTime now)
     {

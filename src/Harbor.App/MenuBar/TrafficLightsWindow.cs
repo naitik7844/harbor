@@ -40,6 +40,7 @@ public sealed class TrafficLightsWindow : Window, IDisposable
     private static readonly Brush ZoomStroke = Frozen(0xFF, 0x1D, 0xA8, 0x2C);
 
     private readonly Func<bool> _isSuppressed;
+    private readonly Func<int>? _barBottomPixels;
     private readonly DispatcherTimer _timer;
     private readonly Light _close;
     private readonly Light _minimize;
@@ -53,14 +54,14 @@ public sealed class TrafficLightsWindow : Window, IDisposable
     private bool _targetChecked;
     private string _zoomTip = "Zoom";
     private double _scale = 1;
-    private int _barBottomPx;
     private bool _hovered;
     private bool _enabled;
     private bool _disposed;
 
-    public TrafficLightsWindow(Func<bool> isSuppressed, bool enabled = true)
+    public TrafficLightsWindow(Func<bool> isSuppressed, bool enabled = true, Func<int>? barBottomPixels = null)
     {
         _isSuppressed = isSuppressed ?? throw new ArgumentNullException(nameof(isSuppressed));
+        _barBottomPixels = barBottomPixels;
         _enabled = enabled;
         _selfElevated = NativeMethods.IsProcessElevated(_ownProcessId);
 
@@ -269,7 +270,21 @@ public sealed class TrafficLightsWindow : Window, IDisposable
     {
         var dpi = _hwnd != nint.Zero ? NativeMethods.GetDpiForWindow(_hwnd) : 0;
         _scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        _barBottomPx = (int)Math.Ceiling((SystemParameters.WorkArea.Top + BarHeightDip) * _scale);
+    }
+
+    /// <summary>
+    /// Bottom edge of Harbor's bar in physical pixels. The bar owns the top AppBar band, so this
+    /// is the band's bottom (a maximized window starts exactly there and still qualifies). Without
+    /// a provider the legacy work-area-relative estimate is used.
+    /// </summary>
+    private int BarBottomPx()
+    {
+        if (_barBottomPixels is not null)
+        {
+            return _barBottomPixels();
+        }
+
+        return (int)Math.Ceiling((SystemParameters.WorkArea.Top + BarHeightDip) * _scale);
     }
 
     private void UpdateOverlay()
@@ -317,7 +332,7 @@ public sealed class TrafficLightsWindow : Window, IDisposable
         // their chrome inside the client area, so the measured caption height is about zero.
         var captionPx = clientOrigin.Y - frame.Top;
         if (!TrafficLightPolicy.HasNativeCaption(style, exStyle, captionPx / _scale)
-            || !TrafficLightPolicy.IsBelowBar(frame.Top, _barBottomPx))
+            || !TrafficLightPolicy.IsBelowBar(frame.Top, BarBottomPx()))
         {
             HideOverlay();
             return;
