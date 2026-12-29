@@ -58,6 +58,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private readonly DispatcherTimer _statusTimer;
     private readonly DispatcherTimer _fallbackTimer;
     private readonly BarMenuPopup _menuPopup;
+    private DesktopShellMenu? _desktopMenu;
     private readonly List<(BarMenu Menu, Button Button)> _menuButtons = [];
 
     // Right-hand panels: one shared popup whose content is swapped when another icon is clicked.
@@ -295,6 +296,8 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         _systemStatus.Dispose();
         _menuPopup.Dismissed -= OnMenuPopupDismissed;
         _menuPopup.Dispose();
+        _desktopMenu?.Dispose();
+        _desktopMenu = null;
         _panelPopup.Dismissed -= OnPanelPopupDismissed;
         _panelPopup.Dispose();
         _radios.Changed -= OnRadiosChanged;
@@ -803,7 +806,9 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
 
         if (!_state.HasActiveWindow)
         {
-            AppNameText.Text = "Desktop";
+            // With no app window in front the shell itself (File Explorer) owns the desktop; the
+            // Desktop menu beside it holds the real desktop commands.
+            AppNameText.Text = "File Explorer";
             ApplyMenus("desktop", nint.Zero, "Desktop");
             return;
         }
@@ -829,7 +834,18 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         _menuKey = key;
         CloseMenu();
         ClosePanels();
-        _menus = hwnd == nint.Zero ? [] : BuildMenus(hwnd, appName);
+        if (key == "desktop")
+        {
+            // The desktop has no window to read menus from; its one menu is the real shell
+            // desktop menu, loaded when it opens (or a minimal real fallback if Explorer's
+            // shell view is unavailable).
+            _menus = [new BarMenu { Id = DesktopShellMenu.MenuId, Title = "Desktop" }];
+        }
+        else
+        {
+            _menus = hwnd == nint.Zero ? [] : BuildMenus(hwnd, appName);
+        }
+
         BuildMenuButtons();
     }
 
@@ -908,6 +924,11 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
 
     private IReadOnlyList<BarMenuItem> FreshItems(BarMenu menu)
     {
+        if (menu.Id == DesktopShellMenu.MenuId)
+        {
+            return BuildDesktopMenuItems();
+        }
+
         if (menu.IsLive && _state.HasActiveWindow)
         {
             // Re-read at open time so checkmarks and enabled states reflect the app right now.
@@ -920,6 +941,41 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         }
 
         return menu.Items;
+    }
+
+    private IReadOnlyList<BarMenuItem> BuildDesktopMenuItems()
+    {
+        // Reconnect every time the menu opens: view modes and Paste state are re-read from the
+        // shell, and a restarted Explorer is picked up without any cached COM state.
+        var shellMenu = DesktopShellMenu.TryCreate();
+        _desktopMenu?.Dispose();
+        _desktopMenu = shellMenu;
+        if (shellMenu is not null)
+        {
+            var items = shellMenu.BuildItems();
+            if (items.Count > 0)
+            {
+                return items;
+            }
+        }
+
+        // Explorer's desktop view or its context menu is not available (for example while the
+        // shell restarts or is replacing its desktop process). Keep the menu useful with real
+        // commands instead of showing an empty or fabricated menu.
+        return
+        [
+            BarMenuItem.Command("Refresh", () =>
+            {
+                if (_desktopMenu?.Refresh() != true)
+                {
+                    DesktopShellMenu.TryRefreshDesktop();
+                }
+            }),
+            BarMenuItem.Separator(),
+            BarMenuItem.Command("Open File Explorer", () => ShellLauncher.Launch("explorer.exe", null, null)),
+            BarMenuItem.Separator(),
+            BarMenuItem.Command("About Harbor", () => AboutDialog.Show(_theme)),
+        ];
     }
 
     private void OpenMenu(string id, Button anchor, Func<IReadOnlyList<BarMenuItem>> itemsProvider)

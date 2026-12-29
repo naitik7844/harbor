@@ -158,30 +158,11 @@ internal static class CuratedMenus
             AboutWindows()),
     ];
 
+    // Apps with no classic menu and no verified shortcut profile only get commands Harbor can
+    // really perform on their window plus Help. Guessed shortcuts (Ctrl+N/O/S, F11, zoom keys)
+    // are deliberately absent: they would pretend to control an app whose bindings are unknown.
     private static IReadOnlyList<BarMenu> Generic(nint hwnd, Action showAboutHarbor) =>
     [
-        Menu("file", "File",
-            Chord("New", "Ctrl+N", "Ctrl+N"),
-            Chord("Open…", "Ctrl+O", "Ctrl+O"),
-            Chord("Save", "Ctrl+S", "Ctrl+S"),
-            BarMenuItem.Separator(),
-            CloseItem(hwnd)),
-        Menu("edit", "Edit",
-            Chord("Undo", "Ctrl+Z", "Ctrl+Z"),
-            Chord("Redo", "Ctrl+Y", "Ctrl+Y"),
-            BarMenuItem.Separator(),
-            Chord("Cut", "Ctrl+X", "Ctrl+X"),
-            Chord("Copy", "Ctrl+C", "Ctrl+C"),
-            Chord("Paste", "Ctrl+V", "Ctrl+V"),
-            Chord("Select All", "Ctrl+A", "Ctrl+A"),
-            BarMenuItem.Separator(),
-            Chord("Find…", "Ctrl+F", "Ctrl+F")),
-        Menu("view", "View",
-            Chord("Zoom In", "Ctrl+=", "Ctrl+="),
-            Chord("Zoom Out", "Ctrl+-", "Ctrl+-"),
-            Chord("Reset Zoom", "Ctrl+0", "Ctrl+0"),
-            BarMenuItem.Separator(),
-            Chord("Full Screen", "F11", "F11")),
         Menu("window", "Window",
             MinimizeItem(hwnd),
             ZoomItem(hwnd),
