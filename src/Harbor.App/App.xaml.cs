@@ -1,13 +1,28 @@
 ﻿using System.Windows;
+using System.Windows.Controls;
 using Harbor.App.Services;
+using Harbor.Core;
 
 namespace Harbor.App;
 
 public partial class App : Application
 {
+    private const string ActivateEventName = @"Local\Harbor.Activate";
+
     private Mutex? _mutex;
     private bool _ownsMutex;
+    private EventWaitHandle? _activateEvent;
+    private Thread? _listener;
+    private volatile bool _exiting;
+
+    private SettingsStore? _settingsStore;
+    private AppCatalogService? _catalog;
+    private WindowTrackerService? _tracker;
+    private IconService? _icons;
     private DockWindow? _dock;
+    private TopBarWindow? _bar;
+    private LaunchpadWindow? _launchpad;
+    private TrayIconService? _tray;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -17,6 +32,8 @@ public partial class App : Application
         _ownsMutex = createdNew;
         if (!createdNew)
         {
+            // A second launch opens Launchpad in the running instance instead of doing nothing.
+            SignalExistingInstance();
             Shutdown();
             return;
         }
@@ -29,27 +46,43 @@ public partial class App : Application
 
         try
         {
-            var settingsStore = new SettingsStore();
-            var catalog = new AppCatalogService();
-            catalog.Load();
+            _settingsStore = new SettingsStore();
+            _catalog = new AppCatalogService();
+            _catalog.Load();
 
-            if (!settingsStore.Existed)
+            if (!_settingsStore.Existed)
             {
-                settingsStore.Settings.PinnedApps = catalog.DefaultPins().ToList();
-                settingsStore.Save();
+                _settingsStore.Settings.PinnedApps = _catalog.DefaultPins().ToList();
+                _settingsStore.Save();
             }
 
-            var tracker = new WindowTrackerService
+            _tracker = new WindowTrackerService
             {
-                HideOnFullscreen = settingsStore.Settings.Dock.HideOnFullscreen,
+                HideOnFullscreen = _settingsStore.Settings.Dock.HideOnFullscreen,
             };
-            var icons = new IconService();
+            _icons = new IconService();
 
-            _dock = new DockWindow(settingsStore, catalog, tracker, icons);
-            MainWindow = _dock;
+            SyncStartWithWindows();
+
+            _dock = new DockWindow(
+                _settingsStore,
+                _catalog,
+                _tracker,
+                _icons,
+                OpenLaunchpad,
+                () => _settingsStore.Settings.General.StartWithWindows,
+                SetStartWithWindows);
+            _bar = new TopBarWindow(_settingsStore, _catalog, _tracker, _icons, OpenLaunchpad);
+            _launchpad = new LaunchpadWindow(_catalog, _tracker, _icons);
+            _launchpad.Dismissed += OnLaunchpadDismissed;
+
             _dock.Show();
-            tracker.Start();
-            Log.Info("Harbor dock started.");
+            _bar.Show();
+            _tracker.Start();
+
+            _tray = new TrayIconService(BuildTrayMenu, OpenLaunchpad, "Harbor");
+            StartActivationListener();
+            Log.Info("Harbor started.");
         }
         catch (Exception ex)
         {
@@ -63,12 +96,202 @@ public partial class App : Application
         }
     }
 
+    private void OpenLaunchpad()
+    {
+        if (_launchpad is null || _catalog is null || _settingsStore is null)
+        {
+            return;
+        }
+
+        if (_launchpad.IsOpen)
+        {
+            _launchpad.BringToFront();
+            return;
+        }
+
+        _dock?.SetSuppressed(true);
+        _bar?.SetSuppressed(true);
+
+        try
+        {
+            _launchpad.ShowOverlay(_catalog, _settingsStore.Settings.Launcher);
+            Log.Info("Launchpad opened.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not open Launchpad", ex);
+            OnLaunchpadDismissed();
+        }
+    }
+
+    private void OnLaunchpadDismissed()
+    {
+        _dock?.SetSuppressed(false);
+        _bar?.SetSuppressed(false);
+        _tracker?.RequestRefresh();
+    }
+
+    private void ShowDock()
+    {
+        if (_launchpad?.IsOpen == true)
+        {
+            _launchpad.Dismiss();
+        }
+
+        _dock?.Reveal();
+    }
+
+    private ContextMenu BuildTrayMenu()
+    {
+        var menu = new ContextMenu();
+        AddMenuItem(menu, "Open Launchpad", OpenLaunchpad);
+        AddMenuItem(menu, "Show Dock", ShowDock);
+
+        var startWithWindows = new MenuItem
+        {
+            Header = "Start with Windows",
+            IsCheckable = true,
+            IsChecked = _settingsStore?.Settings.General.StartWithWindows ?? false,
+        };
+        startWithWindows.Click += (_, _) => SetStartWithWindows(startWithWindows.IsChecked);
+        menu.Items.Add(startWithWindows);
+
+        menu.Items.Add(new Separator());
+        AddMenuItem(menu, "Exit Harbor", ExitHarbor);
+        return menu;
+    }
+
+    private static void AddMenuItem(ContextMenu menu, string header, Action action)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => action();
+        menu.Items.Add(item);
+    }
+
+    private void SyncStartWithWindows()
+    {
+        if (_settingsStore is null)
+        {
+            return;
+        }
+
+        AutoStartService.Sync(_settingsStore.Settings.General.StartWithWindows, AutoStartService.CurrentExecutablePath);
+    }
+
+    private void SetStartWithWindows(bool enabled)
+    {
+        if (_settingsStore is null)
+        {
+            return;
+        }
+
+        if (_settingsStore.Settings.General.StartWithWindows == enabled)
+        {
+            return;
+        }
+
+        _settingsStore.Settings.General.StartWithWindows = enabled;
+        try
+        {
+            _settingsStore.Save();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not save settings", ex);
+        }
+
+        AutoStartService.Sync(enabled, AutoStartService.CurrentExecutablePath);
+    }
+
+    private void StartActivationListener()
+    {
+        _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
+        _listener = new Thread(() =>
+        {
+            while (!_exiting)
+            {
+                bool signaled;
+                try
+                {
+                    signaled = _activateEvent.WaitOne(1000);
+                }
+                catch (Exception)
+                {
+                    break;
+                }
+
+                if (_exiting)
+                {
+                    break;
+                }
+
+                if (signaled)
+                {
+                    Dispatcher.BeginInvoke(OpenLaunchpad);
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Harbor activation listener",
+        };
+        _listener.Start();
+    }
+
+    private static void SignalExistingInstance()
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                using var handle = EventWaitHandle.OpenExisting(ActivateEventName);
+                handle.Set();
+                return;
+            }
+            catch (WaitHandleCannotBeOpenedException)
+            {
+                Thread.Sleep(60);
+            }
+            catch (Exception)
+            {
+                return;
+            }
+        }
+    }
+
+    private static void ExitHarbor()
+    {
+        Current.Shutdown();
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
+        _exiting = true;
+        try
+        {
+            _activateEvent?.Set();
+        }
+        catch (Exception)
+        {
+        }
+
+        _listener?.Join(500);
+        _tray?.Dispose();
+        _launchpad?.Dispose();
+        _bar?.Dispose();
         _dock?.Dispose();
+        _tracker?.Stop();
+        _activateEvent?.Dispose();
+
         if (_ownsMutex && _mutex is not null)
         {
-            _mutex.ReleaseMutex();
+            try
+            {
+                _mutex.ReleaseMutex();
+            }
+            catch (ApplicationException)
+            {
+            }
         }
 
         _mutex?.Dispose();

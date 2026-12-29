@@ -53,6 +53,10 @@ public sealed class WindowTrackerService
     public bool HideOnFullscreen { get; set; } = true;
     public event Action? Changed;
 
+    /// <summary>The foreground window among the tracked groups, or null when none is active.</summary>
+    public WindowInfo? ActiveWindow
+        => Groups.Select(g => g.ActiveWindow).FirstOrDefault(w => w is not null);
+
     public void Start()
     {
         Refresh();
@@ -67,6 +71,8 @@ public sealed class WindowTrackerService
 
     public void Refresh()
     {
+        ReclaimForegroundIfStranded();
+
         var windows = WindowEnumerator.Enumerate(_ownProcessId, _inspector);
         var groups = WindowFilter.Group(windows, _ownProcessId);
 
@@ -211,6 +217,18 @@ public sealed class WindowTrackerService
         }
     }
 
+    public void ToggleMaximize(nint hwnd)
+    {
+        if (hwnd == nint.Zero || !NativeMethods.IsWindow(hwnd))
+        {
+            return;
+        }
+
+        var command = NativeMethods.IsZoomed(hwnd) ? NativeMethods.SW_RESTORE : NativeMethods.SW_MAXIMIZE;
+        NativeMethods.ShowWindow(hwnd, command);
+        RefreshSoon();
+    }
+
     public void CloseWindow(nint hwnd)
     {
         if (hwnd != nint.Zero && NativeMethods.IsWindow(hwnd))
@@ -220,11 +238,54 @@ public sealed class WindowTrackerService
         }
     }
 
+    /// <summary>Re-poll immediately and once more shortly after, to catch windows that are still changing state.</summary>
+    public void RequestRefresh() => RefreshSoon();
+
     private void RefreshSoon()
     {
         Refresh();
         _refreshTimer.Stop();
         _refreshTimer.Start();
+    }
+
+    /// <summary>
+    /// When the active app's window closes, the shell hands activation to the next window in
+    /// z-order - which is Harbor's own topmost, no-activate dock or top bar. Hand activation on
+    /// to the topmost real app window instead so the top bar does not go blank and keyboard
+    /// focus is not stranded. Launchpad and open popup menus are foreground by design and are
+    /// not matched here (only the dock and top bar titles are).
+    /// </summary>
+    private void ReclaimForegroundIfStranded()
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground == nint.Zero)
+        {
+            return;
+        }
+
+        NativeMethods.GetWindowThreadProcessId(foreground, out var pid);
+        if (pid != (uint)_ownProcessId)
+        {
+            return;
+        }
+
+        var title = new StringBuilder(64);
+        NativeMethods.GetWindowText(foreground, title, title.Capacity);
+        var name = title.ToString();
+        if (!name.Equals("Harbor Dock", StringComparison.Ordinal)
+            && !name.Equals("Harbor Bar", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var windows = WindowEnumerator.Enumerate(_ownProcessId, _inspector)
+            .Where(w => w.IsVisible && WindowFilter.IsDockable(w, _ownProcessId))
+            .ToList();
+        var next = windows.FirstOrDefault(w => !w.IsMinimized) ?? windows.FirstOrDefault();
+        if (next is not null)
+        {
+            ActivateWindow(next.Handle);
+        }
     }
 
     private bool DetectFullscreen()
@@ -266,9 +327,12 @@ public sealed class WindowTrackerService
             builder.Append('|').Append(group.Key).Append('=').Append(group.DisplayName);
             foreach (var window in group.Windows)
             {
+                // Titles are part of the signature so the top bar follows document/tab changes
+                // (for example a browser navigating or Notepad restoring a tab) on the same window.
                 builder.Append(',').Append(window.Handle)
                     .Append(window.IsActive ? 'A' : 'a')
-                    .Append(window.IsMinimized ? 'M' : 'm');
+                    .Append(window.IsMinimized ? 'M' : 'm')
+                    .Append('[').Append(window.Title).Append(']');
             }
         }
 

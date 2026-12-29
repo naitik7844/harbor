@@ -27,24 +27,35 @@ public partial class DockWindow : Window, IDisposable
     private readonly AppCatalogService _catalog;
     private readonly WindowTrackerService _tracker;
     private readonly IconService _icons;
+    private readonly Action _openLaunchpad;
+    private readonly Func<bool> _getStartWithWindows;
+    private readonly Action<bool> _setStartWithWindows;
     private readonly List<DockItem> _items = [];
 
     private HwndSource? _source;
+    private MenuItem? _startWithWindowsItem;
     private double[] _currentScales = [];
     private double[] _targetScales = [];
     private bool _animating;
+    private bool _suppressed;
     private bool _disposed;
 
     public DockWindow(
         SettingsStore settingsStore,
         AppCatalogService catalog,
         WindowTrackerService tracker,
-        IconService icons)
+        IconService icons,
+        Action openLaunchpad,
+        Func<bool> getStartWithWindows,
+        Action<bool> setStartWithWindows)
     {
         _settingsStore = settingsStore;
         _catalog = catalog;
         _tracker = tracker;
         _icons = icons;
+        _openLaunchpad = openLaunchpad;
+        _getStartWithWindows = getStartWithWindows;
+        _setStartWithWindows = setStartWithWindows;
 
         InitializeComponent();
 
@@ -149,23 +160,57 @@ public partial class DockWindow : Window, IDisposable
             return;
         }
 
-        if (_tracker.IsFullscreen)
+        RefreshVisibility();
+        if (_tracker.IsFullscreen || _suppressed)
         {
-            StopAnimation();
-            if (Visibility != Visibility.Hidden)
-            {
-                Visibility = Visibility.Hidden;
-            }
-
             return;
         }
 
+        RebuildItems(force: false);
+    }
+
+    /// <summary>Hide while Launchpad is open, without losing track of running apps.</summary>
+    public void SetSuppressed(bool suppressed)
+    {
+        _suppressed = suppressed;
+        RefreshVisibility();
+    }
+
+    public void RefreshVisibility()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(RefreshVisibility);
+            return;
+        }
+
+        var hide = _tracker.IsFullscreen || _suppressed;
+        if (hide)
+        {
+            StopAnimation();
+        }
+
+        var target = hide ? Visibility.Hidden : Visibility.Visible;
+        if (Visibility != target)
+        {
+            Visibility = target;
+        }
+    }
+
+    /// <summary>Show the dock on demand (for example from the tray menu) even if it was hidden.</summary>
+    public void Reveal()
+    {
+        _suppressed = false;
+        StopAnimation();
         if (Visibility != Visibility.Visible)
         {
             Visibility = Visibility.Visible;
         }
-
-        RebuildItems(force: false);
     }
 
     private void RebuildItems(bool force)
@@ -284,11 +329,7 @@ public partial class DockWindow : Window, IDisposable
     }
 
     private ImageSource ResolveIcon(string? iconPath, int iconIndex, string? targetPath, string fallbackName)
-    {
-        return _icons.Get(iconPath, iconIndex)
-            ?? _icons.Get(targetPath)
-            ?? IconService.LetterTile(fallbackName);
-    }
+        => _icons.Resolve(iconPath, iconIndex, targetPath, fallbackName);
 
     private void OnItemClicked(DockItem item)
     {
@@ -527,12 +568,30 @@ public partial class DockWindow : Window, IDisposable
     private ContextMenu BuildBackgroundMenu()
     {
         var menu = new ContextMenu();
+        AddMenuItem(menu, "Open Launchpad", _openLaunchpad);
+        menu.Items.Add(new Separator());
         AddMenuItem(menu, "Reload apps", () =>
         {
             _catalog.Load();
             RebuildItems(force: true);
         });
         AddMenuItem(menu, "Open settings file", () => ShellLauncher.Launch(_settingsStore.FilePath, null, null));
+
+        _startWithWindowsItem = new MenuItem
+        {
+            Header = "Start with Windows",
+            IsCheckable = true,
+        };
+        _startWithWindowsItem.Click += (_, _) => _setStartWithWindows(_startWithWindowsItem.IsChecked);
+        menu.Items.Add(_startWithWindowsItem);
+        menu.Opened += (_, _) =>
+        {
+            if (_startWithWindowsItem is not null)
+            {
+                _startWithWindowsItem.IsChecked = _getStartWithWindows();
+            }
+        };
+
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "Exit Harbor", ExitHarbor);
         return menu;

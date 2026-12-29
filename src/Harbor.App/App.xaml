@@ -53,10 +53,33 @@
                         <Border x:Name="Bd"
                                 Background="Transparent"
                                 CornerRadius="6"
-                                Padding="12,7">
-                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True" />
+                                Padding="10,7,14,7">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="18" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Path x:Name="Check"
+                                      Grid.Column="0"
+                                      Data="M 1,5 L 4.5,8.5 L 10,1.5"
+                                      Stroke="#F2F4F8"
+                                      StrokeThickness="1.7"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      VerticalAlignment="Center"
+                                      HorizontalAlignment="Left"
+                                      Visibility="Collapsed" />
+                                <ContentPresenter Grid.Column="1"
+                                                  ContentSource="Header"
+                                                  RecognizesAccessKey="True"
+                                                  VerticalAlignment="Center" />
+                            </Grid>
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Check" Property="Visibility" Value="Visible" />
+                            </Trigger>
                             <Trigger Property="IsHighlighted" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#2EFFFFFF" />
                             </Trigger>

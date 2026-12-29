@@ -5,17 +5,30 @@ namespace Harbor.Core;
 
 public sealed class HarborSettings
 {
+    public GeneralSettings General { get; set; } = new();
     public DockSettings Dock { get; set; } = new();
     public LauncherSettings Launcher { get; set; } = new();
     public List<PinnedApp> PinnedApps { get; set; } = [];
 
     public void Normalize()
     {
+        General ??= new GeneralSettings();
         Dock ??= new DockSettings();
         Launcher ??= new LauncherSettings();
         PinnedApps ??= [];
+        General.Normalize();
         Dock.Normalize();
         Launcher.Normalize();
+    }
+}
+
+public sealed class GeneralSettings
+{
+    /// <summary>Register Harbor in the current user's Run key so it starts at sign-in.</summary>
+    public bool StartWithWindows { get; set; } = true;
+
+    public void Normalize()
+    {
     }
 }
 
@@ -45,7 +58,9 @@ public sealed class DockSettings
 public sealed class LauncherSettings
 {
     public double IconSize { get; set; } = 72;
-    public double Columns { get; set; } = 7;
+    public int Columns { get; set; } = 7;
+
+    /// <summary>Let the desktop ghost through the Launchpad scrim (soft dim instead of solid dim).</summary>
     public bool BlurBackdrop { get; set; } = true;
 
     public void Normalize()

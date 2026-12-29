@@ -32,6 +32,14 @@ public sealed class IconService
         return icon;
     }
 
+    /// <summary>Icon for a shortcut/app entry, falling back to the target executable and a letter tile.</summary>
+    public ImageSource Resolve(string? iconPath, int iconIndex, string? targetPath, string fallbackName)
+    {
+        return (ImageSource?)Get(iconPath, iconIndex)
+            ?? Get(targetPath)
+            ?? LetterTile(fallbackName);
+    }
+
     private static BitmapSource? Load(string path, int index)
     {
         if (!File.Exists(path))

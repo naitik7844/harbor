@@ -37,6 +37,34 @@ public class SettingsTests
     }
 
     [Fact]
+    public void General_settings_default_to_starting_with_windows()
+    {
+        var defaults = new HarborSettings();
+        defaults.Normalize();
+        Assert.True(defaults.General.StartWithWindows);
+
+        // Settings files written by Phase 1 have no "general" section and must inherit the default.
+        var legacy = SettingsJson.Deserialize("{\"dock\":{\"iconSize\":60},\"pinnedApps\":[]}");
+        Assert.True(legacy.General.StartWithWindows);
+        Assert.Equal(60, legacy.Dock.IconSize);
+
+        var disabled = new HarborSettings { General = new GeneralSettings { StartWithWindows = false } };
+        var restored = SettingsJson.Deserialize(SettingsJson.Serialize(disabled));
+        Assert.False(restored.General.StartWithWindows);
+    }
+
+    [Fact]
+    public void Null_sections_are_replaced_during_normalize()
+    {
+        var settings = SettingsJson.Deserialize("{\"general\":null,\"dock\":null,\"launcher\":null,\"pinnedApps\":null}");
+        Assert.NotNull(settings.General);
+        Assert.NotNull(settings.Dock);
+        Assert.NotNull(settings.Launcher);
+        Assert.NotNull(settings.PinnedApps);
+        Assert.True(settings.General.StartWithWindows);
+    }
+
+    [Fact]
     public void Invalid_or_empty_json_falls_back_to_defaults()
     {
         Assert.Equal(52, SettingsJson.Deserialize("").Dock.IconSize);

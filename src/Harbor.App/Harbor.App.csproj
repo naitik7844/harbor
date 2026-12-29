@@ -4,18 +4,30 @@
     <ProjectReference Include="..\Harbor.Core\Harbor.Core.csproj" />
   </ItemGroup>
 
+  <!-- UseWindowsForms pulls in WinForms/Drawing implicit usings that clash with WPF types.
+       The tray service uses fully-qualified WinForms names instead. -->
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
+
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net9.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>Harbor</AssemblyName>
     <RootNamespace>Harbor.App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.1.0</Version>
+    <ApplicationIcon>Assets\harbor.ico</ApplicationIcon>
+    <Version>0.2.0</Version>
     <Product>Harbor</Product>
     <Description>macOS-inspired Dock, top bar and Launchpad for Windows 11.</Description>
+    <!-- WPF needs PerMonitorV2 declared in app.manifest; the WinForms analyzer asks for it to move
+         to Application.SetHighDpiMode, which only applies to WinForms UI. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
   </PropertyGroup>
 
 </Project>

@@ -14,7 +14,23 @@ public sealed class SettingsStore
         FilePath = Path.Combine(DirectoryPath, "settings.json");
         Existed = File.Exists(FilePath);
         Settings = Load();
+
+        // Settings files written before Phase 2 have no "general" section. Save once so the new
+        // default (startWithWindows: true) is written out and easy to discover and edit.
+        if (Existed && _missingGeneralSection)
+        {
+            try
+            {
+                Save();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Could not update settings.json to the current format", ex);
+            }
+        }
     }
+
+    private bool _missingGeneralSection;
 
     public string DirectoryPath { get; }
     public string FilePath { get; }
@@ -39,7 +55,9 @@ public sealed class SettingsStore
         {
             if (File.Exists(FilePath))
             {
-                return SettingsJson.Deserialize(File.ReadAllText(FilePath, Encoding.UTF8));
+                var json = File.ReadAllText(FilePath, Encoding.UTF8);
+                _missingGeneralSection = json.IndexOf("\"general\"", StringComparison.OrdinalIgnoreCase) < 0;
+                return SettingsJson.Deserialize(json);
             }
         }
         catch (Exception ex)
