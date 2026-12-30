@@ -1087,7 +1087,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
                 }
             }),
             BarMenuItem.Separator(),
-            BarMenuItem.Command("Open File Explorer", () => ShellLauncher.Launch("explorer.exe", null, null)),
+            BarMenuItem.Command("Open File Explorer", () => ShellLauncher.Launch(ShellLauncher.WindowsTool("explorer.exe"), null, null)),
             BarMenuItem.Separator(),
             BarMenuItem.Command("About Harbor", () => AboutDialog.Show(_theme)),
         ];
@@ -1811,7 +1811,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
             return;
         }
 
-        ShellLauncher.Launch("taskmgr.exe", null, null);
+        ShellLauncher.Launch(ShellLauncher.SystemTool("taskmgr.exe"), null, null);
         for (var attempt = 0; attempt < 30; attempt++)
         {
             await Task.Delay(150);

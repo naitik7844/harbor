@@ -37,20 +37,20 @@ public class SettingsTests
     }
 
     [Fact]
-    public void General_settings_default_to_starting_with_windows()
+    public void General_settings_default_to_not_starting_with_windows_until_enabled()
     {
         var defaults = new HarborSettings();
         defaults.Normalize();
-        Assert.True(defaults.General.StartWithWindows);
+        Assert.False(defaults.General.StartWithWindows);
 
-        // Settings files written by Phase 1 have no "general" section and must inherit the default.
+        // Settings files written by Phase 1 have no "general" section and must inherit the opt-in default.
         var legacy = SettingsJson.Deserialize("{\"dock\":{\"iconSize\":60},\"pinnedApps\":[]}");
-        Assert.True(legacy.General.StartWithWindows);
+        Assert.False(legacy.General.StartWithWindows);
         Assert.Equal(60, legacy.Dock.IconSize);
 
-        var disabled = new HarborSettings { General = new GeneralSettings { StartWithWindows = false } };
-        var restored = SettingsJson.Deserialize(SettingsJson.Serialize(disabled));
-        Assert.False(restored.General.StartWithWindows);
+        var enabled = new HarborSettings { General = new GeneralSettings { StartWithWindows = true } };
+        var restored = SettingsJson.Deserialize(SettingsJson.Serialize(enabled));
+        Assert.True(restored.General.StartWithWindows);
     }
 
     [Fact]
@@ -98,7 +98,7 @@ public class SettingsTests
         Assert.NotNull(settings.Dock);
         Assert.NotNull(settings.Launcher);
         Assert.NotNull(settings.PinnedApps);
-        Assert.True(settings.General.StartWithWindows);
+        Assert.False(settings.General.StartWithWindows);
         Assert.True(settings.MenuBar.ShowWindowTrafficLights);
     }
 

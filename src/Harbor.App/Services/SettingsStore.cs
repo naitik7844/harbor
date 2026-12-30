@@ -52,7 +52,11 @@ public sealed class SettingsStore
     {
         Settings.Normalize();
         Directory.CreateDirectory(DirectoryPath);
-        File.WriteAllText(FilePath, SettingsJson.Serialize(Settings), new UTF8Encoding(false));
+        // Atomic swap so a crash mid-write cannot corrupt settings.json (a malformed file would
+        // fall back to defaults, silently turning startup and desktop-mode options back on).
+        var tempPath = FilePath + ".tmp";
+        File.WriteAllText(tempPath, SettingsJson.Serialize(Settings), new UTF8Encoding(false));
+        File.Move(tempPath, FilePath, overwrite: true);
     }
 
     private HarborSettings Load()

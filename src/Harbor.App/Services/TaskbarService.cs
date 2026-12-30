@@ -109,54 +109,56 @@ public sealed class TaskbarService : IDisposable
     /// <summary>Show the taskbar again and put it back exactly as it was before Harbor hid it.</summary>
     public void Restore()
     {
-        var backup = _backup ?? LoadBackup();
-        if (backup is null && !_applied)
+        // Hold the watchdog lock for the whole restore so an in-flight tick can never hide the
+        // taskbar again after it is shown below, and so concurrent callers (exit, session end,
+        // process-exit fallback) cannot interleave their registry and window changes.
+        lock (_gate)
         {
-            return;
-        }
+            var backup = _backup ?? LoadBackup();
+            if (backup is null && !_applied)
+            {
+                return;
+            }
 
-        try
-        {
-            // Stop the watchdog under the same lock it uses to re-hide the taskbar, so an
-            // in-flight tick can never hide the taskbar again after we show it below.
-            lock (_gate)
+            try
             {
                 _applied = false;
                 _watchdog?.Dispose();
                 _watchdog = null;
-            }
 
-            using (var advanced = Registry.CurrentUser.OpenSubKey(AdvancedKey, writable: true))
-            {
-                if (advanced is not null)
+                using (var advanced = Registry.CurrentUser.OpenSubKey(AdvancedKey, writable: true))
                 {
-                    if (backup?.HadLocation == true)
+                    if (advanced is not null)
                     {
-                        advanced.SetValue(LocationValue, backup.Location, RegistryValueKind.DWord);
-                    }
-                    else if (backup is not null)
-                    {
-                        advanced.DeleteValue(LocationValue, throwOnMissingValue: false);
+                        if (backup?.HadLocation == true)
+                        {
+                            advanced.SetValue(LocationValue, backup.Location, RegistryValueKind.DWord);
+                        }
+                        else if (backup is not null)
+                        {
+                            advanced.DeleteValue(LocationValue, throwOnMissingValue: false);
+                        }
                     }
                 }
-            }
 
-            var restored = backup is not null && RestoreStuckRects(backup);
-            if (!restored)
+                var restored = backup is not null && RestoreStuckRects(backup);
+                if (!restored)
+                {
+                    WriteStuckRects(autoHide: backup?.AutoHide ?? false, edge: backup?.Edge ?? 1);
+                }
+
+                var autoHide = backup?.AutoHide ?? false;
+                AppBarNative.SetTaskbarState(autoHide ? AppBarNative.ABS_AUTOHIDE : AppBarNative.ABS_ALWAYSONTOP);
+                ShowTaskbarWindows();
+                _backup = null;
+                TryDeleteBackup();
+                Log.Info("Native taskbar restored to its original position.");
+            }
+            catch (Exception ex)
             {
-                WriteStuckRects(autoHide: backup?.AutoHide ?? false, edge: backup?.Edge ?? 1);
+                // Keep the backup both in memory and on disk so a later recovery attempt can retry.
+                Log.Warn("Could not restore the Windows taskbar", ex);
             }
-
-            var autoHide = backup?.AutoHide ?? false;
-            AppBarNative.SetTaskbarState(autoHide ? AppBarNative.ABS_AUTOHIDE : AppBarNative.ABS_ALWAYSONTOP);
-            ShowTaskbarWindows();
-            _backup = null;
-            TryDeleteBackup();
-            Log.Info("Native taskbar restored to its original position.");
-        }
-        catch (Exception ex)
-        {
-            Log.Warn("Could not restore the Windows taskbar", ex);
         }
     }
 
@@ -316,7 +318,14 @@ public sealed class TaskbarService : IDisposable
                 return null;
             }
 
-            return JsonSerializer.Deserialize<TaskbarBackup>(File.ReadAllText(_backupPath), JsonOptions);
+            var backup = JsonSerializer.Deserialize<TaskbarBackup>(File.ReadAllText(_backupPath), JsonOptions);
+            if (backup is null || !IsValidBackup(backup))
+            {
+                Log.Warn("Ignoring an unreadable taskbar backup");
+                return null;
+            }
+
+            return backup;
         }
         catch (Exception ex)
         {
@@ -325,10 +334,43 @@ public sealed class TaskbarService : IDisposable
         }
     }
 
+    private static bool IsValidBackup(TaskbarBackup backup)
+    {
+        if (backup.Location is < 0 or > BottomLocation || backup.Edge > BottomEdge)
+        {
+            return false;
+        }
+
+        if (backup.StuckRects is null)
+        {
+            return true;
+        }
+
+        if (backup.StuckRects.Length == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            return Convert.FromBase64String(backup.StuckRects).Length > EdgeIndex;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     private void SaveBackup(TaskbarBackup backup)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_backupPath)!);
-        File.WriteAllText(_backupPath, JsonSerializer.Serialize(backup, JsonOptions));
+        // Write to a sibling temp file and swap it in atomically so a crash or power loss cannot
+        // leave a truncated backup: without the original backup the user's taskbar setup would
+        // not be recoverable.
+        var folder = Path.GetDirectoryName(_backupPath)!;
+        Directory.CreateDirectory(folder);
+        var tempPath = _backupPath + ".tmp";
+        File.WriteAllText(tempPath, JsonSerializer.Serialize(backup, JsonOptions));
+        File.Move(tempPath, _backupPath, overwrite: true);
     }
 
     private void TryDeleteBackup()

@@ -41,5 +41,5 @@ internal static class WindowCommands
         BarMenuItem.Command(title, () => KeyChord.Send(chord), shortcut);
 
     public static BarMenuItem AboutWindows() =>
-        BarMenuItem.Command("About Windows", () => ShellLauncher.Launch("winver.exe", null, null));
+        BarMenuItem.Command("About Windows", () => ShellLauncher.Launch(ShellLauncher.SystemTool("winver.exe"), null, null));
 }

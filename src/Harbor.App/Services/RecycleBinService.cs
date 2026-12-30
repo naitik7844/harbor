@@ -36,7 +36,7 @@ internal static class RecycleBinService
         }
     }
 
-    public static void Open() => ShellLauncher.Launch("explorer.exe", "shell:RecycleBinFolder", null);
+    public static void Open() => ShellLauncher.Launch(ShellLauncher.WindowsTool("explorer.exe"), "shell:RecycleBinFolder", null);
 
     public static bool Empty()
     {

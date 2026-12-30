@@ -467,8 +467,11 @@ public sealed class DesktopIconService
 
     private void SaveBackup(IconBackup backup)
     {
+        // Atomic swap so a crash while saving cannot leave a truncated icon-layout backup.
         Directory.CreateDirectory(Path.GetDirectoryName(_backupPath)!);
-        File.WriteAllText(_backupPath, JsonSerializer.Serialize(backup, JsonOptions));
+        var tempPath = _backupPath + ".tmp";
+        File.WriteAllText(tempPath, JsonSerializer.Serialize(backup, JsonOptions));
+        File.Move(tempPath, _backupPath, overwrite: true);
     }
 
     private static void FreeItems(List<DesktopItem>? items)

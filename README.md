@@ -6,7 +6,7 @@ A personal, open-source macOS-style shell for Windows 11 - a translucent menu ba
 
 ## Status
 
-**Version 0.6.1** - the Living Orb release, with the menu bar's right-side status cluster tightened: the input language, Control Center, Wi-Fi, Bluetooth, volume, battery and clock now use even, compact icon sizes and a smaller 22 DIP hover pill, so the highlight hugs the icon instead of filling most of the 30 DIP bar (the Bluetooth rune was previously scaled far smaller than its neighbours). The 0.6.0 feature set is kept: the top menu bar's logo is now the **Harbor Living Orb**, an animated liquid-glass sphere drawn entirely with cached WPF vectors (no bitmaps, blur effects or new dependencies). It breathes and flows slowly while idle, grows and glows a little on hover, pulses when clicked, dims when desktop mode is off, and falls back to a single still frame when Windows' reduced-motion setting is on. Clicking it opens the Harbor menu, which includes **Switch to Light Appearance / Switch to Dark Appearance** and the checkable **macOS Desktop Mode** toggle. Everything from 0.5.5 (the self-rendered frosted-glass Dock, live blurred backdrop, anti-aliased rounded corners and opaque fallback) is kept.
+**Version 0.6.2** - security and recovery hardening on top of the 0.6.1 Living Orb release. Startup is now opt-in: **Start with Windows** defaults to off and `install.ps1` no longer writes the Run key, so Harbor registers itself only after you enable it in the tray/dock menu or `settings.json`. Taskbar recovery is more robust: the backup and settings/icon-layout files are written atomically, taskbar backups are validated before use, the taskbar is restored on Windows sign-out/shutdown and from a process-exit fallback, `install.ps1`/`uninstall.ps1` ask Harbor to quit cleanly instead of force-killing it (and restore the saved taskbar backup directly if a stop is unavoidable), and `Harbor.exe --restore-taskbar` restores the taskbar after a crash without starting the shell. Built-in Windows tools (`shutdown.exe`, `taskmgr.exe`, `winver.exe`, `explorer.exe`) are launched from their absolute Windows paths instead of bare names. The 0.6.1 and 0.6.0 feature set is kept: compact right-side status cluster, the animated vector **Harbor Living Orb** menu, Light/Dark appearance switch, checkable **macOS Desktop Mode**, and the live frosted-glass Dock.
 
 | Phase | Scope | Status |
 | --- | --- | --- |
@@ -46,10 +46,11 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 The script:
 
 1. Publishes a Release single-file `win-x64` build (framework-dependent) to `artifacts\publish\win-x64`.
-2. Stops any running `Harbor.exe` and copies the executable to `%LOCALAPPDATA%\Harbor\Harbor.exe`.
-3. Registers `"<install path>\Harbor.exe"` under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Harbor` so Harbor starts at sign-in.
-4. Adds a Start menu shortcut (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Harbor.lnk`).
-5. Starts the installed copy.
+2. Asks any running Harbor to quit cleanly (so it restores the native taskbar; if a stop is unavoidable it restores the saved taskbar backup directly) and copies the executable to `%LOCALAPPDATA%\Harbor\Harbor.exe`.
+3. Adds a Start menu shortcut (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Harbor.lnk`).
+4. Starts the installed copy.
+
+Start with Windows is opt-in: the installer does not write `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Harbor`; enable **Start with Windows** in Harbor's tray/dock menu or set `general.startWithWindows` to `true`.
 
 Switches: `-SkipPublish` (reuse the last publish output), `-NoStartMenu`, `-NoLaunch`.
 
@@ -59,7 +60,7 @@ To remove it:
 powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
 ```
 
-Uninstall stops Harbor, deletes the `Run` value and the Start menu shortcut, and removes `%LOCALAPPDATA%\Harbor`. Settings and the log in `%APPDATA%\Harbor` are kept unless you pass `-RemoveSettings`; pass `-KeepFiles` to leave the executable in place.
+Uninstall asks Harbor to quit cleanly (restoring the taskbar, with the same backup fallback if it has to be force-stopped), deletes the `Run` value and the Start menu shortcut, and removes `%LOCALAPPDATA%\Harbor`. Settings and the log in `%APPDATA%\Harbor` are kept unless you pass `-RemoveSettings`; pass `-KeepFiles` to leave the executable in place.
 
 To update later, run `install.ps1` again.
 
@@ -212,12 +213,12 @@ When `desktop.autoTidyIcons` is true (the default), Harbor arranges the desktop 
 
 ### Start with Windows
 
-`general.startWithWindows` defaults to **true**. On every launch Harbor reconciles it with the per-user registry value `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Harbor`:
+`general.startWithWindows` defaults to **false** (opt-in). On every launch Harbor reconciles it with the per-user registry value `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Harbor`:
 
 - enabled - the value is set to the quoted path of the running executable (written only when it differs);
 - disabled - the value is removed.
 
-Toggling **Start with Windows** in the tray menu or dock background menu saves the setting and updates the registry immediately. Because Harbor registers whatever executable is running, a development build started with `dotnet run` would point Windows at the `bin\...` executable until you run the installed copy again (or install with `scripts\install.ps1`). `scripts\install.ps1` registers the installed `%LOCALAPPDATA%\Harbor\Harbor.exe` directly.
+`scripts\install.ps1` does not write the Run key. Toggling **Start with Windows** in the tray menu or dock background menu (or setting `"startWithWindows": true` in `settings.json`) saves the setting and updates the registry on the next launch or immediately from the menu. Existing settings files that already contain `"startWithWindows": true` keep starting with Windows. Because Harbor registers whatever executable is running, a development build started with `dotnet run` would point Windows at the `bin\...` executable until you run the installed copy again.
 
 ### Second launch
 
@@ -230,7 +231,7 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
 ```json
 {
   "general": {
-    "startWithWindows": true
+    "startWithWindows": false
   },
   "taskbar": {
     "autoHideNative": true
@@ -262,7 +263,7 @@ On first run Harbor writes `%APPDATA%\Harbor\settings.json`; a log is kept at `%
 }
 ```
 
-- `general.startWithWindows` - register Harbor in the current user's `Run` key (default `true`). Settings files from Phase 1 have no `general` section; they inherit the default and are rewritten with the section added on first load.
+- `general.startWithWindows` - register Harbor in the current user's `Run` key (default `false`, opt-in). Settings files from Phase 1 have no `general` section; they inherit the default and are rewritten with the section added on first load.
 - `taskbar.autoHideNative` - hide the native taskbar while Harbor runs: it is moved to the bottom edge, auto-hidden and its window is hidden so Harbor's bar owns the top edge (default `true`). Files without a `taskbar` section inherit `true`. The **macOS Desktop Mode** checkbox in the orb menu and tray menu writes this value; turning it off deactivates macOS desktop mode, shows the taskbar again and restores its original location, auto-hide state and work area, and dims the Living Orb until desktop mode is turned back on.
 - `menuBar.showWindowTrafficLights` - draw the Close / Minimize / Zoom overlay over the foreground window's native caption (default `true`). Settings files that predate the menu bar have no `menuBar` section; they inherit the default and are rewritten with the section added. The tray menu toggle writes this value.
 - `launcher.iconSize` (48-128 DIP) and `launcher.columns` (3-12) size the Launchpad grid.
@@ -287,14 +288,14 @@ Values are clamped to sane ranges when the file is loaded. Pins created by the d
   - `WindowTrackerService` polls top-level windows (`EnumWindows` + DWM cloaking checks) every 750 ms and after actions. It also hands foreground back to the topmost real app window if closing the active window left Windows activating Harbor's own no-activate dock or top bar, and includes window titles in its change signature so dock menus follow document/tab changes.
   - `AutoStartService` reads/writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Harbor` (per-user, never elevated). `SettingsStore` loads/saves `settings.json`. `TrayIconService` uses WinForms `NotifyIcon` for the notification-area icon and a WPF `ContextMenu` styled like the dock for its menu.
   - `Assets/Fonts/` - embedded Inter Regular / Medium / SemiBold (SIL Open Font License 1.1). `Themes/MenuBarIcons.xaml` - the monochrome bar icons (the former Apple logo geometry is removed; the orb is painted by `HarborLivingOrb`).
-- Single instance: named mutex `Local\Harbor.Shell` plus a named event `Local\Harbor.Activate`. The first instance listens on a background thread and opens Launchpad on the UI thread when a second launch signals it.
-- No network calls, no telemetry, no background services, no elevation.
+- Single instance: named mutex `Local\Harbor.Shell` plus named events `Local\Harbor.Activate` and `Local\Harbor.Exit`. The first instance listens on a background thread: `Local\Harbor.Activate` (a normal second launch) opens Launchpad on the UI thread, while `Local\Harbor.Exit` (`Harbor.exe --exit`) shuts down cleanly and restores the taskbar. `Harbor.exe --restore-taskbar` restores the taskbar from its backup without starting the shell, for crash recovery.
+- No network calls, no telemetry, no background services, no elevation. Built-in Windows tools are launched by absolute path (`%SystemRoot%\System32\...`, `%SystemRoot%\explorer.exe`), never a bare command name looked up on `PATH`. Registry writes are limited to documented per-user HKCU values (taskbar location/auto-hide with backup and restore, app light/dark theme, Run key only when Start with Windows is enabled), backed up where they change system state, and never touch security policy or machine-wide keys.
 
 ## Known limitations
 
 - Only the primary monitor is used; window detection/grouping, fullscreen hiding, the menu bar, the traffic-light overlay, Launchpad and the taskbar/desktop-icon management are all primary-monitor oriented.
 - **Hiding the native taskbar is presentation-only**: Harbor moves it to the bottom edge, turns on auto-hide and hides its window with `ShowWindow(SW_HIDE)`; Explorer is never terminated, patched or injected. While hidden the taskbar does not slide up on bottom-edge hover, `Win+T` has no visible effect and the tray icon / overflow flyout is unreachable; the Windows key still opens the Start menu because it is never hooked. Use **macOS Desktop Mode** in the orb menu (or tray menu when visible) or **Quit Harbor** to restore it; exiting Harbor normally restores the saved original setup.
-- If Harbor is force-killed (for example from Task Manager) while the taskbar is hidden, the hidden taskbar window stays hidden until Harbor is launched again, Explorer is restarted, or you sign out/restart; the saved backup is kept and the next normal exit restores the original setup. Harbor's watchdog re-hides the taskbar within a second if the shell shows it again, and after an Explorer restart or sign-in the persisted bottom auto-hide settings bring the taskbar back (bottom auto-hide) until Harbor hides it again.
+- If Harbor is force-killed (for example from Task Manager) while the taskbar is hidden, the hidden taskbar window stays hidden until recovery runs. The saved backup is kept, so run `Harbor.exe --restore-taskbar` (or launch Harbor again and quit normally) to restore the original setup; Explorer restart or sign-out also brings the taskbar back. Normal exit, Windows sign-out/shutdown and `Harbor.exe --exit` restore the taskbar cleanly, and `scripts\install.ps1` / `scripts\uninstall.ps1` prefer that clean exit (restoring the backup directly only if a force-stop is unavoidable). Harbor's watchdog re-hides the taskbar within a second if the shell shows it again while desktop mode is on; the backup file is written atomically and validated before use so it cannot be lost to a partial write.
 - The taskbar backup records the setup at Harbor's first run. If you later change the taskbar's own position/auto-hide in Windows Settings while Harbor is running, the orb/tray **macOS Desktop Mode** toggle still uses Harbor's settings and exit restores the saved backup.
 - Blur depends on Windows "Transparency effects". When transparency is off Harbor paints opaque themed surfaces instead. The bar and popups rely on Windows' own acrylic, which in some virtual machines/remote sessions (or Windows builds where the acrylic attribute renders flat) looks solid even though it is applied; the Dock renders its own live frosted glass from screen samples instead, so it keeps real background blur wherever the Magnification API is available and falls back to its opaque themed pill otherwise. The Dock's backdrop updates a few times per second (faster while the pixels behind it are changing, slower when static) rather than on every compositor frame.
 - Desktop icon tidying relies on Explorer's desktop `IFolderView`/`IShellView`. If Explorer's desktop view is unavailable, or the icons cannot all fit on the planned grid, Harbor logs the reason and leaves the layout untouched. Third-party desktop-icon managers or a custom icon spacing can change what Explorer accepts. The tidy keeps the current icon view mode and never touches files or hides icons.

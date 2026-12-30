@@ -70,6 +70,14 @@ internal static class ShellLauncher
         return NativeMethods.GetForegroundWindow() == hwnd;
     }
 
+    /// <summary>Absolute path of a Windows system tool (resolved under System32, never through PATH).</summary>
+    public static string SystemTool(string fileName)
+        => Path.Combine(Environment.SystemDirectory, fileName);
+
+    /// <summary>Absolute path of a tool that ships in the Windows directory (for example explorer.exe).</summary>
+    public static string WindowsTool(string fileName)
+        => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), fileName);
+
     public static bool Launch(string target, string? arguments, string? workingDirectory)
     {
         if (string.IsNullOrWhiteSpace(target))

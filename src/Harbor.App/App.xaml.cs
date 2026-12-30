@@ -9,10 +9,14 @@ namespace Harbor.App;
 public partial class App : Application
 {
     private const string ActivateEventName = @"Local\Harbor.Activate";
+    private const string ExitEventName = @"Local\Harbor.Exit";
+    private const string ExitArgument = "--exit";
+    private const string RestoreTaskbarArgument = "--restore-taskbar";
 
     private Mutex? _mutex;
     private bool _ownsMutex;
     private EventWaitHandle? _activateEvent;
+    private EventWaitHandle? _exitEvent;
     private Thread? _listener;
     private volatile bool _exiting;
 
@@ -36,14 +40,60 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        var args = e.Args ?? [];
+        var exitOnly = args.Any(a => a.Equals(ExitArgument, StringComparison.OrdinalIgnoreCase));
+        var restoreOnly = args.Any(a => a.Equals(RestoreTaskbarArgument, StringComparison.OrdinalIgnoreCase));
+
         _mutex = new Mutex(initiallyOwned: true, name: @"Local\Harbor.Shell", createdNew: out var createdNew);
         _ownsMutex = createdNew;
         if (!createdNew)
         {
-            // A second launch opens Launchpad in the running instance instead of doing nothing.
-            SignalExistingInstance();
+            // Scripts ask the running instance to exit through a dedicated event so it can restore
+            // the taskbar in an orderly way. A normal second launch opens Launchpad instead.
+            if (exitOnly)
+            {
+                SignalExistingInstance(ExitEventName, attempts: 10);
+            }
+            else if (!restoreOnly)
+            {
+                SignalExistingInstance(ActivateEventName);
+            }
+
             Shutdown();
             return;
+        }
+
+        if (restoreOnly)
+        {
+            // Crash recovery entry point: put the taskbar back from the saved backup without
+            // starting the shell or taking the taskbar down again.
+            try
+            {
+                using var recovery = new TaskbarService();
+                recovery.Restore();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Could not restore the taskbar from the command line", ex);
+            }
+
+            Shutdown();
+            return;
+        }
+
+        if (exitOnly)
+        {
+            Shutdown();
+            return;
+        }
+
+        try
+        {
+            _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not create the exit event", ex);
         }
 
         DispatcherUnhandledException += (_, args) =>
@@ -79,6 +129,8 @@ public partial class App : Application
             // Harbor exits or "macOS Desktop Mode" is turned off in the orb menu or tray menu.
             // Must happen before the bar is shown so the work area is settled from the first frame.
             _taskbar = new TaskbarService();
+            AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            SessionEnding += OnSessionEnding;
             if (_settingsStore.Settings.Taskbar.AutoHideNative)
             {
                 _taskbar.Apply();
@@ -541,12 +593,15 @@ public partial class App : Application
         _activateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ActivateEventName);
         _listener = new Thread(() =>
         {
+            var waitHandles = _exitEvent is not null
+                ? new WaitHandle[] { _activateEvent, _exitEvent }
+                : new WaitHandle[] { _activateEvent };
             while (!_exiting)
             {
-                bool signaled;
+                int signaled;
                 try
                 {
-                    signaled = _activateEvent.WaitOne(1000);
+                    signaled = WaitHandle.WaitAny(waitHandles, 1000);
                 }
                 catch (Exception)
                 {
@@ -558,9 +613,16 @@ public partial class App : Application
                     break;
                 }
 
-                if (signaled)
+                if (signaled == 0)
                 {
                     Dispatcher.BeginInvoke(OpenLaunchpad);
+                }
+                else if (signaled == 1)
+                {
+                    // Asked to quit by a script or by "Harbor.exe --exit": shut down cleanly so
+                    // OnExit restores the native taskbar before the process goes away.
+                    Dispatcher.BeginInvoke(ExitHarbor);
+                    break;
                 }
             }
         })
@@ -571,13 +633,13 @@ public partial class App : Application
         _listener.Start();
     }
 
-    private static void SignalExistingInstance()
+    private static void SignalExistingInstance(string eventName, int attempts = 4)
     {
-        for (var attempt = 0; attempt < 4; attempt++)
+        for (var attempt = 0; attempt < attempts; attempt++)
         {
             try
             {
-                using var handle = EventWaitHandle.OpenExisting(ActivateEventName);
+                using var handle = EventWaitHandle.OpenExisting(eventName);
                 handle.Set();
                 return;
             }
@@ -597,6 +659,32 @@ public partial class App : Application
         Current.Shutdown();
     }
 
+    private void OnSessionEnding(object? sender, SessionEndingCancelEventArgs e)
+    {
+        // Windows is signing out or shutting down: put the user's taskbar setup back before the
+        // process goes away, even if the normal WPF exit path is cut short.
+        TryRestoreTaskbar();
+    }
+
+    private void OnProcessExit(object? sender, EventArgs e)
+    {
+        // Last-chance recovery for an unhandled exception or Environment.Exit: runs after OnExit
+        // too, where Restore is a no-op because the watchdog is stopped and the backup removed.
+        TryRestoreTaskbar();
+    }
+
+    private void TryRestoreTaskbar()
+    {
+        try
+        {
+            _taskbar?.Restore();
+        }
+        catch (Exception)
+        {
+            // Recovery during teardown must never throw.
+        }
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         _exiting = true;
@@ -609,6 +697,8 @@ public partial class App : Application
         }
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SessionEnding -= OnSessionEnding;
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
         _desktopTidyTimer?.Stop();
         _dockRefreshTimer?.Stop();
         _listener?.Join(500);
@@ -622,6 +712,7 @@ public partial class App : Application
         _dock?.Dispose();
         _tracker?.Stop();
         _activateEvent?.Dispose();
+        _exitEvent?.Dispose();
 
         if (_ownsMutex && _mutex is not null)
         {

@@ -72,8 +72,11 @@ public sealed class MenuBarSettings
 
 public sealed class GeneralSettings
 {
-    /// <summary>Register Harbor in the current user's Run key so it starts at sign-in.</summary>
-    public bool StartWithWindows { get; set; } = true;
+    /// <summary>
+    /// Register Harbor in the current user's Run key so it starts at sign-in. Off by default:
+    /// startup is opt-in and only written after the user enables it in the tray menu or settings.
+    /// </summary>
+    public bool StartWithWindows { get; set; }
 
     public void Normalize()
     {

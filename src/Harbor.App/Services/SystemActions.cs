@@ -17,9 +17,10 @@ internal static class SystemActions
 
     public static bool LockScreen() => LockWorkStation();
 
-    public static bool Restart() => ShellLauncher.Launch("shutdown.exe", "/r /t 0", null);
+    // Always resolve the built-in tool under System32; bare names would be looked up by the shell.
+    public static bool Restart() => ShellLauncher.Launch(ShellLauncher.SystemTool("shutdown.exe"), "/r /t 0", null);
 
-    public static bool ShutDown() => ShellLauncher.Launch("shutdown.exe", "/s /t 0", null);
+    public static bool ShutDown() => ShellLauncher.Launch(ShellLauncher.SystemTool("shutdown.exe"), "/s /t 0", null);
 
-    public static bool SignOut() => ShellLauncher.Launch("shutdown.exe", "/l", null);
+    public static bool SignOut() => ShellLauncher.Launch(ShellLauncher.SystemTool("shutdown.exe"), "/l", null);
 }
