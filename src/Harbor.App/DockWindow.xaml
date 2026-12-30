@@ -1,0 +1,68 @@
+<Window x:Class="Harbor.App.DockWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:Harbor.App.Controls"
+        Title="Harbor Dock"
+        Width="420"
+        Height="120"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        Topmost="True"
+        Focusable="False"
+        WindowStartupLocation="Manual"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Grid x:Name="Root"
+          MouseMove="OnRootMouseMove"
+          MouseLeave="OnRootMouseLeave">
+        <!-- Soft shadow ring around the pill. The pill interior is clipped out so the shadow never
+             darkens the glass; transparent pixels pass clicks through. -->
+        <Grid x:Name="ShadowLayer" IsHitTestVisible="False">
+            <Border x:Name="ShadowShape"
+                    VerticalAlignment="Bottom"
+                    HorizontalAlignment="Center"
+                    Background="Black" />
+        </Grid>
+
+        <!-- Glass pill: the border's background is the live blurred backdrop captured behind the
+             Dock (or the opaque themed fallback), clipped to its anti-aliased rounded corners;
+             PillSheen overlays the tinted glass gradient and draws a thin inner rim so the edge
+             catches light like real frosted glass. -->
+        <Border x:Name="Pill"
+                VerticalAlignment="Bottom"
+                HorizontalAlignment="Center"
+                BorderThickness="1"
+                CornerRadius="14">
+            <Border x:Name="PillSheen" BorderThickness="1" IsHitTestVisible="False" />
+        </Border>
+
+        <controls:DockStrip x:Name="Strip"
+                            VerticalAlignment="Stretch"
+                            HorizontalAlignment="Stretch" />
+
+        <!-- macOS-style tooltip bubble with a small pointer, drawn inside the Dock's own layered
+             window above the hovered icon so it follows magnification smoothly. -->
+        <Canvas x:Name="TooltipLayer" IsHitTestVisible="False" Visibility="Collapsed" Opacity="0">
+            <Canvas.RenderTransform>
+                <TranslateTransform x:Name="TooltipShift" Y="4" />
+            </Canvas.RenderTransform>
+            <Border x:Name="TooltipBubble"
+                    CornerRadius="9"
+                    BorderThickness="1"
+                    Padding="10,4,10,5">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.36" Color="Black" />
+                </Border.Effect>
+                <TextBlock x:Name="TooltipText"
+                           FontFamily="{DynamicResource HarborFont}"
+                           FontSize="12.5"
+                           FontWeight="SemiBold" />
+            </Border>
+            <Path x:Name="TooltipArrow" Fill="Black" Data="M 0,0 L 9,0 L 4.5,5 Z" />
+        </Canvas>
+    </Grid>
+</Window>
