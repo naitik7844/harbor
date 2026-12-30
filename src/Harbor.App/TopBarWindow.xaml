@@ -73,6 +73,14 @@
                 <Setter Property="Padding" Value="6,0" />
             </Style>
 
+            <!-- Compact buttons for the right-side status items so the hover pill hugs
+                 the icon instead of filling most of the 30 DIP bar. -->
+            <Style x:Key="RightBarButton" TargetType="{x:Type Button}" BasedOn="{StaticResource BarButton}">
+                <Setter Property="Height" Value="22" />
+                <Setter Property="MinWidth" Value="26" />
+                <Setter Property="Padding" Value="5,0" />
+            </Style>
+
             <Style x:Key="BarMenuButton" TargetType="{x:Type Button}" BasedOn="{StaticResource BarTextButton}">
                 <Setter Property="Padding" Value="10,0" />
             </Style>
@@ -138,10 +146,9 @@
             <StackPanel Grid.Column="1"
                         Orientation="Horizontal"
                         VerticalAlignment="Center"
-                        Margin="0,0,6,0">
+                        Margin="0,0,4,0">
                 <Button x:Name="LanguageButton"
-                        Style="{StaticResource BarTextButton}"
-                        Padding="7,0"
+                        Style="{StaticResource RightBarButton}"
                         FontSize="12"
                         ToolTipService.InitialShowDelay="450"
                         ToolTipService.Placement="Bottom"
@@ -150,12 +157,12 @@
                 </Button>
 
                 <Button x:Name="ControlCenterButton"
-                        Style="{StaticResource BarIconButton}"
+                        Style="{StaticResource RightBarButton}"
                         ToolTip="Control Center"
                         ToolTipService.InitialShowDelay="450"
                         ToolTipService.Placement="Bottom"
                         Click="OnControlCenterClick">
-                    <Viewbox Width="18" Height="18" VerticalAlignment="Center">
+                    <Viewbox Width="17" Height="17" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
                             <Path Data="{StaticResource ControlCenterPills}" Style="{StaticResource BarIconStroke}" StrokeThickness="1.9" />
                             <Path Data="{StaticResource ControlCenterKnobs}" Style="{StaticResource BarIconFill}" />
@@ -164,11 +171,11 @@
                 </Button>
 
                 <Button x:Name="WifiButton"
-                        Style="{StaticResource BarIconButton}"
+                        Style="{StaticResource RightBarButton}"
                         ToolTipService.InitialShowDelay="450"
                         ToolTipService.Placement="Bottom"
                         Click="OnWifiClick">
-                    <Viewbox Width="19" Height="19" VerticalAlignment="Center">
+                    <Viewbox Width="18" Height="18" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
                             <Path Data="{StaticResource WifiArcs}" Style="{StaticResource BarIconStroke}" StrokeThickness="2" />
                             <Ellipse Canvas.Left="10.2" Canvas.Top="17" Width="3.6" Height="3.6" Fill="{DynamicResource BarText}" />
@@ -178,25 +185,25 @@
                 </Button>
 
                 <Button x:Name="BluetoothButton"
-                        Style="{StaticResource BarIconButton}"
+                        Style="{StaticResource RightBarButton}"
                         ToolTipService.InitialShowDelay="450"
                         ToolTipService.Placement="Bottom"
                         Click="OnBluetoothClick">
-                    <Viewbox Width="11.5" Height="19" VerticalAlignment="Center">
+                    <Viewbox Width="18" Height="18" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
-                            <Path x:Name="BluetoothPath" Data="{StaticResource Bluetooth}" Style="{StaticResource BarIconStroke}" StrokeThickness="2.2" />
+                            <Path x:Name="BluetoothPath" Data="{StaticResource Bluetooth}" Style="{StaticResource BarIconStroke}" StrokeThickness="2" />
                             <Path x:Name="BluetoothSlash" Data="{StaticResource WifiSlash}" Style="{StaticResource BarIconStroke}" StrokeThickness="2" Visibility="Collapsed" />
                         </Canvas>
                     </Viewbox>
                 </Button>
 
                 <Button x:Name="VolumeButton"
-                        Style="{StaticResource BarIconButton}"
+                        Style="{StaticResource RightBarButton}"
                         ToolTipService.InitialShowDelay="450"
                         ToolTipService.Placement="Bottom"
                         Click="OnVolumeClick"
                         MouseWheel="OnVolumeWheel">
-                    <Viewbox Width="21" Height="19" VerticalAlignment="Center">
+                    <Viewbox Width="19" Height="19" VerticalAlignment="Center">
                         <Canvas Width="24" Height="24">
                             <Path Data="{StaticResource VolumeSpeaker}" Style="{StaticResource BarIconFill}" />
                             <Path x:Name="VolumeWaves" Data="{StaticResource VolumeWaves}" Style="{StaticResource BarIconStroke}" StrokeThickness="1.8" />
@@ -206,45 +213,46 @@
                 </Button>
 
                 <Button x:Name="BatteryButton"
-                        Style="{StaticResource BarIconButton}"
-                        Padding="6,0"
+                        Style="{StaticResource RightBarButton}"
                         ToolTipService.InitialShowDelay="450"
                         ToolTipService.Placement="Bottom"
                         Click="OnBatteryClick">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Canvas Width="25" Height="14" VerticalAlignment="Center">
-                            <Path Data="{StaticResource BatteryShell}" Stroke="{DynamicResource BarText}" StrokeThickness="1.15" StrokeLineJoin="Round" Fill="Transparent" />
-                            <Path Data="{StaticResource BatteryCap}" Fill="{DynamicResource BarText}" Width="2.2" Height="5" Canvas.Left="22.6" Canvas.Top="4.5" Stretch="Fill" />
-                            <Border x:Name="BatteryFill"
-                                    Canvas.Left="2.5"
-                                    Canvas.Top="3"
-                                    Width="17"
-                                    Height="8"
-                                    CornerRadius="1.4"
-                                    Background="{DynamicResource BarText}" />
-                            <Path x:Name="BatteryBolt"
-                                  Data="{StaticResource BatteryBolt}"
-                                  Fill="{DynamicResource BarText}"
-                                  Width="10"
-                                  Height="10"
-                                  Canvas.Left="7.5"
-                                  Canvas.Top="2"
-                                  Stretch="Uniform"
-                                  Visibility="Collapsed" />
-                        </Canvas>
+                        <Viewbox Width="23" Height="13" VerticalAlignment="Center">
+                            <Canvas Width="25" Height="14">
+                                <Path Data="{StaticResource BatteryShell}" Stroke="{DynamicResource BarText}" StrokeThickness="1.15" StrokeLineJoin="Round" Fill="Transparent" />
+                                <Path Data="{StaticResource BatteryCap}" Fill="{DynamicResource BarText}" Width="2.2" Height="5" Canvas.Left="22.6" Canvas.Top="4.5" Stretch="Fill" />
+                                <Border x:Name="BatteryFill"
+                                        Canvas.Left="2.5"
+                                        Canvas.Top="3"
+                                        Width="17"
+                                        Height="8"
+                                        CornerRadius="1.4"
+                                        Background="{DynamicResource BarText}" />
+                                <Path x:Name="BatteryBolt"
+                                      Data="{StaticResource BatteryBolt}"
+                                      Fill="{DynamicResource BarText}"
+                                      Width="10"
+                                      Height="10"
+                                      Canvas.Left="7.5"
+                                      Canvas.Top="2"
+                                      Stretch="Uniform"
+                                      Visibility="Collapsed" />
+                            </Canvas>
+                        </Viewbox>
                         <TextBlock x:Name="BatteryText"
-                                   Margin="5,0,0,0"
+                                   Margin="4,0,0,0"
                                    VerticalAlignment="Center"
-                                   FontSize="12.5"
+                                   FontSize="12"
                                    FontWeight="Medium"
                                    Foreground="{DynamicResource BarText}" />
                     </StackPanel>
                 </Button>
 
                 <TextBlock x:Name="DateTimeText"
-                           Margin="8,0,8,0"
+                           Margin="7,0,6,0"
                            VerticalAlignment="Center"
-                           FontSize="13"
+                           FontSize="12.5"
                            FontWeight="Medium"
                            Foreground="{DynamicResource BarText}"
                            Text="Tue 29 Dec 12:42" />
