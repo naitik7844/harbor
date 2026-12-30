@@ -78,6 +78,11 @@ public partial class DockWindow : Window, IDisposable
     private double _dragGrabOffsetX;
     private bool _deferredRebuild;
     private DropShadowEffect? _dragShadow;
+    private readonly DispatcherTimer _previewShowTimer;
+    private readonly DispatcherTimer _previewHideTimer;
+    private DockPreviewWindow? _previewWindow;
+    private DockItem? _previewItem;
+    private bool _previewPointerInside;
 
     public DockWindow(
         SettingsStore settingsStore,
@@ -129,6 +134,47 @@ public partial class DockWindow : Window, IDisposable
             ShowTooltip();
         };
 
+        // Hover previews: after the name bubble has appeared on a running app icon, show the live
+        // window cards above the Dock. Leaving the icon starts a short grace period so the pointer
+        // can travel up into the preview without it vanishing.
+        _previewShowTimer = new DispatcherTimer(DispatcherPriority.Normal)
+        {
+            Interval = TimeSpan.FromMilliseconds(480),
+        };
+        _previewShowTimer.Tick += (_, _) =>
+        {
+            _previewShowTimer.Stop();
+            if (_disposed || _dragItem is not null || Visibility != Visibility.Visible)
+            {
+                return;
+            }
+
+            var item = FindItemForElement(_hoveredElement);
+            if (item?.Group is { Windows.Count: > 0 } group)
+            {
+                ShowPreview(item, group);
+            }
+        };
+        _previewHideTimer = new DispatcherTimer(DispatcherPriority.Normal)
+        {
+            Interval = TimeSpan.FromMilliseconds(240),
+        };
+        _previewHideTimer.Tick += (_, _) =>
+        {
+            _previewHideTimer.Stop();
+            if (_previewPointerInside)
+            {
+                return;
+            }
+
+            if (_previewItem is not null && ReferenceEquals(FindItemForElement(_hoveredElement), _previewItem))
+            {
+                return;
+            }
+
+            HidePreview();
+        };
+
         // Keep the Trash icon in sync with the Recycle Bin's empty/full state while running.
         _trashTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -170,6 +216,10 @@ public partial class DockWindow : Window, IDisposable
         _disposed = true;
         _tooltipTimer.Stop();
         _trashTimer.Stop();
+        _previewShowTimer.Stop();
+        _previewHideTimer.Stop();
+        _previewWindow?.Close();
+        _previewWindow = null;
         StopAnimation();
         _tracker.Changed -= OnTrackerChanged;
         _theme.Changed -= OnThemeChanged;
@@ -452,6 +502,7 @@ public partial class DockWindow : Window, IDisposable
         }
 
         RebuildItems(force: false);
+        RefreshPreview();
     }
 
     /// <summary>Hide while Launchpad is open, without losing track of running apps.</summary>
@@ -659,6 +710,7 @@ public partial class DockWindow : Window, IDisposable
         }
 
         ClearHover();
+        HidePreview();
         StopAnimation();
         _items.Clear();
         _items.AddRange(next);
@@ -780,6 +832,7 @@ public partial class DockWindow : Window, IDisposable
     private void OnItemClicked(DockItem item)
     {
         ClearHover();
+        HidePreview();
         if (item.IsTrash)
         {
             RecycleBinService.Open();
@@ -849,6 +902,11 @@ public partial class DockWindow : Window, IDisposable
 
         ClearHover();
         UpdateTargetScales(double.NaN);
+        if (_previewItem is not null)
+        {
+            // The pointer may be on its way up to the preview cards; give it a moment to arrive.
+            _previewHideTimer.Start();
+        }
     }
 
     private void OnItemDragStarted(DockItem item, DockItemElement element, Point screenPoint)
@@ -1203,12 +1261,14 @@ public partial class DockWindow : Window, IDisposable
         // Right-clicking an icon or the pill must not leave the name bubble floating over the
         // menu or the row stuck in its magnified pose.
         ClearHover();
+        HidePreview();
         UpdateTargetScales(double.NaN);
     }
 
     private void ResetHoverState()
     {
         ClearHover();
+        HidePreview();
         ResetBounce();
         for (var i = 0; i < _currentScales.Length; i++)
         {
@@ -1259,16 +1319,138 @@ public partial class DockWindow : Window, IDisposable
         _hoveredElement = hovered;
         _tooltipIndex = hoveredIndex;
         _tooltipTimer.Stop();
+        _previewShowTimer.Stop();
+        HidePreview();
         HideTooltip();
         if (hovered is not null)
         {
             _tooltipTimer.Start();
+            if (FindItemForElement(hovered)?.Group is { Windows.Count: > 0 })
+            {
+                _previewShowTimer.Start();
+            }
         }
+    }
+
+    private DockItem? FindItemForElement(DockItemElement? element)
+    {
+        if (element is null)
+        {
+            return null;
+        }
+
+        foreach (var item in _items)
+        {
+            if (ReferenceEquals(item.Element, element))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    private DockPreviewWindow CreatePreviewWindow()
+    {
+        var window = new DockPreviewWindow();
+        window.WindowActivated += handle =>
+        {
+            HidePreview();
+            _tracker.ActivateWindow(handle);
+        };
+        window.WindowClosed += handle => _tracker.CloseWindow(handle);
+        window.PointerEntered += () =>
+        {
+            _previewPointerInside = true;
+            _previewHideTimer.Stop();
+        };
+        window.PointerLeft += () =>
+        {
+            _previewPointerInside = false;
+            if (_previewItem is not null)
+            {
+                _previewHideTimer.Start();
+            }
+        };
+        return window;
+    }
+
+    private void ShowPreview(DockItem item, AppWindowGroup group)
+    {
+        if (_disposed
+            || _dragItem is not null
+            || Visibility != Visibility.Visible
+            || item.Element is not { } element
+            || group.Windows.Count == 0)
+        {
+            return;
+        }
+
+        _previewHideTimer.Stop();
+        _previewShowTimer.Stop();
+        HideTooltip();
+
+        _previewWindow ??= CreatePreviewWindow();
+        _previewItem = item;
+        _previewPointerInside = false;
+
+        var center = element.TranslatePoint(new Point(element.ActualWidth / 2.0, 0), this);
+        var anchorCenterX = Left + center.X;
+        var pillTopY = Top + Pill.TranslatePoint(new Point(0, 0), this).Y;
+        _previewWindow.ShowFor(item.Icon, group.Windows, _theme.Palette, anchorCenterX, pillTopY, SystemParameters.WorkArea);
+    }
+
+    private void RefreshPreview()
+    {
+        if (_previewItem is null || _previewWindow is not { IsVisible: true })
+        {
+            return;
+        }
+
+        var key = _previewItem.Key;
+        DockItem? current = null;
+        foreach (var item in _items)
+        {
+            if (item.Key.Equals(key, StringComparison.OrdinalIgnoreCase)
+                && item.Group is { Windows.Count: > 0 }
+                && item.Element is not null)
+            {
+                current = item;
+                break;
+            }
+        }
+
+        if (current?.Group is { } group)
+        {
+            ShowPreview(current, group);
+        }
+        else
+        {
+            HidePreview();
+        }
+    }
+
+    private void HidePreview()
+    {
+        if (_previewShowTimer is not null)
+        {
+            _previewShowTimer.Stop();
+        }
+
+        if (_previewHideTimer is not null)
+        {
+            _previewHideTimer.Stop();
+        }
+
+        _previewItem = null;
+        _previewPointerInside = false;
+        _previewWindow?.HidePreview();
     }
 
     private void ClearHover()
     {
         _tooltipTimer.Stop();
+        _previewShowTimer.Stop();
         _hoveredElement = null;
         _tooltipIndex = -1;
         HideTooltip();
