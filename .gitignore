@@ -1,18 +1,11 @@
-# Build output
 bin/
-obj/
 artifacts/
-TestResults/
-*.binlog
-
-# IDE state
+dist/
+*.zip
+*.pdb
 .vs/
-.idea/
-*.user
-*.suo
-*.userprefs
-
-# OS junk
+.vscode/
 Thumbs.db
-Desktop.ini
-.DS_Store
+
+site/node_modules/
+linux/build/
