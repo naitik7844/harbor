@@ -85,6 +85,24 @@ internal sealed class DockStrip : Panel
         return DockLayout.TotalWidth(BaseWidths(), scales, Spacing);
     }
 
+    /// <summary>
+    /// Arranged centre X (in strip coordinates) of the child at <paramref name="childIndex"/>,
+    /// calculated from the layout rather than the child's transform. Used while dragging so a
+    /// lifted icon's own render transform cannot feed back into the drop-slot calculation.
+    /// </summary>
+    public double SlotCenterX(int childIndex)
+    {
+        if (childIndex < 0 || childIndex >= InternalChildren.Count)
+        {
+            return 0;
+        }
+
+        var bases = BaseWidths();
+        var scales = NormalizedScales(InternalChildren.Count);
+        var layouts = DockLayout.Arrange(bases, scales, Spacing);
+        return ActualWidth / 2.0 + layouts[childIndex].X + layouts[childIndex].Width / 2.0;
+    }
+
     protected override Size MeasureOverride(Size availableSize)
     {
         var count = InternalChildren.Count;

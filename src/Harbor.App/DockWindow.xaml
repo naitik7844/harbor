@@ -30,13 +30,14 @@
 
         <!-- Glass pill: the border's background is the live blurred backdrop captured behind the
              Dock (or the opaque themed fallback), clipped to its anti-aliased rounded corners;
-             PillSheen overlays the tinted glass highlight. -->
+             PillSheen overlays the tinted glass gradient and draws a thin inner rim so the edge
+             catches light like real frosted glass. -->
         <Border x:Name="Pill"
                 VerticalAlignment="Bottom"
                 HorizontalAlignment="Center"
                 BorderThickness="1"
-                CornerRadius="12">
-            <Border x:Name="PillSheen" IsHitTestVisible="False" />
+                CornerRadius="14">
+            <Border x:Name="PillSheen" BorderThickness="1" IsHitTestVisible="False" />
         </Border>
 
         <controls:DockStrip x:Name="Strip"
@@ -50,7 +51,7 @@
                 <TranslateTransform x:Name="TooltipShift" Y="4" />
             </Canvas.RenderTransform>
             <Border x:Name="TooltipBubble"
-                    CornerRadius="7"
+                    CornerRadius="9"
                     BorderThickness="1"
                     Padding="10,4,10,5">
                 <Border.Effect>

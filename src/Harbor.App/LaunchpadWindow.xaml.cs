@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Harbor.App.Controls;
 using Harbor.App.Interop;
 using Harbor.App.Services;
@@ -31,6 +32,9 @@ public partial class LaunchpadWindow : Window, IDisposable
     private int _preferredColumns = 7;
     private int _page;
     private int _selected = -1;
+    private int _loadedCatalogVersion = -1;
+    private int _warmIndex;
+    private bool _prewarmScheduled;
     private long _ignoreBackdropUntil;
     private bool _allowClose;
     private bool _disposed;
@@ -50,6 +54,10 @@ public partial class LaunchpadWindow : Window, IDisposable
             }
         };
         SystemParameters.StaticPropertyChanged += OnSystemParametersChanged;
+
+        // Warm the catalogue and shell icon cache on background dispatcher slices so the first
+        // Launchpad open does not pay for scanning Start-menu shortcuts or extracting 90+ icons.
+        SchedulePrewarm();
     }
 
     public bool IsOpen => IsVisible;
@@ -226,11 +234,61 @@ public partial class LaunchpadWindow : Window, IDisposable
 
     private void LoadEntries()
     {
-        _catalog.Load();
+        // The catalogue is scanned once at startup (and only rescanned on an explicit "Reload apps").
+        // Rebuilding it here on every open used to block the UI thread for ~0.5–1 s per click.
+        if (_loadedCatalogVersion == _catalog.Version)
+        {
+            return;
+        }
+
         _all.Clear();
         foreach (var entry in _catalog.Entries)
         {
-            _all.Add(new LaunchpadItem(entry, _icons.Resolve(entry.IconPath, entry.IconIndex, entry.TargetPath, entry.Name)));
+            _all.Add(new LaunchpadItem(entry));
+        }
+
+        _loadedCatalogVersion = _catalog.Version;
+        _warmIndex = 0;
+        SchedulePrewarm();
+    }
+
+    private void SchedulePrewarm()
+    {
+        if (_prewarmScheduled || _disposed)
+        {
+            return;
+        }
+
+        _prewarmScheduled = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(PrewarmNextBatch));
+    }
+
+    private void PrewarmNextBatch()
+    {
+        _prewarmScheduled = false;
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_loadedCatalogVersion != _catalog.Version)
+        {
+            LoadEntries();
+        }
+
+        // Extract a few icons per idle slice (about 30–40 ms) so startup stays responsive while
+        // the rest of the catalogue warms up in the background.
+        const int batch = 4;
+        var end = Math.Min(_all.Count, _warmIndex + batch);
+        for (; _warmIndex < end; _warmIndex++)
+        {
+            var entry = _all[_warmIndex].Entry;
+            _icons.Resolve(entry.IconPath, entry.IconIndex, entry.TargetPath, entry.Name);
+        }
+
+        if (_warmIndex < _all.Count)
+        {
+            SchedulePrewarm();
         }
     }
 
@@ -300,9 +358,10 @@ public partial class LaunchpadWindow : Window, IDisposable
         {
             var index = i;
             var item = _visible[i];
+            var entry = item.Entry;
             var tile = new LaunchpadTile
             {
-                Icon = item.Icon,
+                Icon = _icons.Resolve(entry.IconPath, entry.IconIndex, entry.TargetPath, entry.Name),
                 Label = item.Name,
                 IconSize = _iconSize,
                 IsSelected = index == _selected,
@@ -333,7 +392,7 @@ public partial class LaunchpadWindow : Window, IDisposable
             {
                 Height = 6,
                 Width = active ? 20 : 6,
-                CornerRadius = new CornerRadius(3),
+                CornerRadius = new CornerRadius(5),
                 Background = active ? ActiveDotBrush : InactiveDotBrush,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -553,7 +612,7 @@ public partial class LaunchpadWindow : Window, IDisposable
         return brush;
     }
 
-    private sealed record LaunchpadItem(AppEntry Entry, ImageSource? Icon)
+    private sealed record LaunchpadItem(AppEntry Entry)
     {
         public string Name => Entry.Name;
     }

@@ -43,6 +43,9 @@ public sealed class AppCatalogService
 
     public IReadOnlyList<AppEntry> Entries => _entries;
 
+    /// <summary>Incremented whenever the Start-menu catalogue is rescanned.</summary>
+    public int Version { get; private set; }
+
     public void Load()
     {
         _entries.Clear();
@@ -157,6 +160,7 @@ public sealed class AppCatalogService
         }
 
         _entries.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        Version++;
     }
 
     public AppEntry? FindByName(string name)

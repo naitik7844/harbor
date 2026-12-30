@@ -61,6 +61,8 @@ public partial class DockWindow : Window, IDisposable
     private double _pillY;
     private double _pillW;
     private double _pillH;
+    private double _maxPillW;
+    private double _backdropCaptureWidthDip;
     private DockItemElement? _hoveredElement;
     private int _tooltipIndex = -1;
     private int _bounceChildIndex = -1;
@@ -70,6 +72,12 @@ public partial class DockWindow : Window, IDisposable
     private bool _animating;
     private bool _suppressed;
     private bool _disposed;
+    private DockItem? _dragItem;
+    private DockItemElement? _dragElement;
+    private List<DockItem>? _dragOriginalOrder;
+    private double _dragGrabOffsetX;
+    private bool _deferredRebuild;
+    private DropShadowEffect? _dragShadow;
 
     public DockWindow(
         SettingsStore settingsStore,
@@ -94,7 +102,7 @@ public partial class DockWindow : Window, IDisposable
 
         _shadowEffect = new DropShadowEffect
         {
-            BlurRadius = 22,
+            BlurRadius = 24,
             ShadowDepth = 4,
             Direction = 270,
             Opacity = 0.48,
@@ -102,7 +110,11 @@ public partial class DockWindow : Window, IDisposable
             RenderingBias = RenderingBias.Quality,
         };
         ShadowShape.Effect = _shadowEffect;
-        _blurBrush = new ImageBrush { Stretch = Stretch.Fill };
+        _blurBrush = new ImageBrush
+        {
+            Stretch = Stretch.Fill,
+            ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+        };
         _backdrop = new DockBackdrop();
         _backdrop.Updated += OnBackdropChanged;
         _backdrop.Failed += OnBackdropChanged;
@@ -237,9 +249,10 @@ public partial class DockWindow : Window, IDisposable
     {
         var palette = _theme.Palette;
         Pill.BorderBrush = palette.DockBorder;
+        PillSheen.BorderBrush = palette.DockRim;
         ApplyPillBackground();
         _shadowEffect.Color = palette.ShadowColor;
-        _shadowEffect.Opacity = palette.Theme == AppTheme.Light ? 0.26 : 0.48;
+        _shadowEffect.Opacity = palette.Theme == AppTheme.Light ? 0.28 : 0.52;
 
         TooltipBubble.Background = palette.PopupOpaque;
         TooltipBubble.BorderBrush = palette.PopupBorder;
@@ -284,6 +297,18 @@ public partial class DockWindow : Window, IDisposable
             if (!ReferenceEquals(_blurBrush.ImageSource, bitmap))
             {
                 _blurBrush.ImageSource = bitmap;
+            }
+
+            // The backdrop is captured for the widest pill this Dock row can reach, so hovering
+            // and re-arranging never tears down the capture; show the slice behind the current
+            // (possibly magnified) pill width.
+            var captureWidth = _backdropCaptureWidthDip;
+            var viewbox = captureWidth > 0 && _pillW > 0 && _pillW < captureWidth
+                ? new Rect((captureWidth - _pillW) / (2 * captureWidth), 0, _pillW / captureWidth, 1)
+                : new Rect(0, 0, 1, 1);
+            if (_blurBrush.Viewbox != viewbox)
+            {
+                _blurBrush.Viewbox = viewbox;
             }
 
             background = _blurBrush;
@@ -340,10 +365,16 @@ public partial class DockWindow : Window, IDisposable
 
         var dpi = NativeMethods.GetDpiForWindow(hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        var pillLeft = rect.Left + (int)Math.Round(_pillX * scale);
+        // Capture the widest envelope the pill can take for this row, centred on the pill. Hover
+        // magnification changes the pill width every animation frame, so keying the capture to the
+        // envelope keeps the magnifier window alive while ApplyPillBackground crops the live slice.
+        var captureWidthDip = _maxPillW > _pillW ? _maxPillW : _pillW;
+        var centerPixels = rect.Left + (int)Math.Round((_pillX + _pillW / 2.0) * scale);
+        var pillWidth = (int)Math.Round(captureWidthDip * scale);
+        var pillLeft = centerPixels - pillWidth / 2;
         var pillTop = rect.Top + (int)Math.Round(_pillY * scale);
-        var pillWidth = (int)Math.Round(_pillW * scale);
         var pillHeight = (int)Math.Round(_pillH * scale);
+        _backdropCaptureWidthDip = captureWidthDip;
         _backdrop.Configure(pillLeft, pillTop, pillWidth, pillHeight, scale, hwnd);
         ApplyPillBackground();
     }
@@ -500,6 +531,13 @@ public partial class DockWindow : Window, IDisposable
 
     private void RebuildItems(bool force)
     {
+        if (_dragItem is not null)
+        {
+            // Tracker, theme or tray events must not replace the icon row mid-drag.
+            _deferredRebuild = true;
+            return;
+        }
+
         var groups = _tracker.Groups;
         var matched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var next = new List<DockItem>();
@@ -606,11 +644,12 @@ public partial class DockWindow : Window, IDisposable
 
                 if (existing.Element is not null)
                 {
-                    existing.Element.Label = existing.Name;
+                    existing.Element.Label = FormatDockLabel(existing.Name, existing.Group);
                     existing.Element.UpdateState(
                         existing.Icon,
                         existing.Group is not null,
-                        existing.Group?.ActiveWindow is not null);
+                        existing.Group?.ActiveWindow is not null,
+                        existing.Group?.Windows.Count ?? 1);
                     existing.Element.ContextMenu = BuildItemMenu(existing);
                 }
             }
@@ -636,16 +675,20 @@ public partial class DockWindow : Window, IDisposable
 
             var element = new DockItemElement
             {
-                Label = item.Name,
+                Label = FormatDockLabel(item.Name, item.Group),
                 Icon = item.Icon,
                 IsRunning = item.Group is not null,
                 IsActive = item.Group?.ActiveWindow is not null,
+                WindowCount = Math.Max(1, item.Group?.Windows.Count ?? 1),
                 ContextMenu = BuildItemMenu(item),
             };
             element.ApplyTheme(_theme.Palette);
 
             var captured = item;
             element.Clicked += (_, _) => OnItemClicked(captured);
+            element.DragStarted += (dragged, point) => OnItemDragStarted(captured, dragged, point);
+            element.DragMoved += (dragged, point) => OnItemDragMoved(captured, dragged, point);
+            element.DragCompleted += (dragged, point, cancelled) => OnItemDragCompleted(captured, dragged, point, cancelled);
 
             item.Element = element;
             Strip.Children.Add(element);
@@ -658,6 +701,71 @@ public partial class DockWindow : Window, IDisposable
         Array.Fill(_targetScales, DockLayout.MinScale);
 
         ApplyLayout(_currentScales);
+    }
+
+    private static string FormatDockLabel(string name, AppWindowGroup? group)
+    {
+        var count = group?.Windows.Count ?? 0;
+        return count > 1 ? $"{name} · {count} windows" : name;
+    }
+
+    private static string EscapeMenuHeader(string text) => text.Replace("_", "__");
+
+    private static string WindowMenuTitle(WindowInfo window, int index)
+    {
+        var title = string.IsNullOrWhiteSpace(window.Title) ? $"Window {index + 1}" : window.Title.Trim();
+        if (title.Length > 48)
+        {
+            title = title[..47] + "…";
+        }
+
+        if (window.IsMinimized)
+        {
+            title += " (minimized)";
+        }
+
+        return title;
+    }
+
+    /// <summary>
+    /// When an app has several windows, list each one at the top of its Dock menu so a specific
+    /// window can be brought forward directly instead of cycling through them.
+    /// </summary>
+    private void AddWindowList(ContextMenu menu, AppWindowGroup group, string groupKey)
+    {
+        if (group.Windows.Count <= 1)
+        {
+            return;
+        }
+
+        menu.Items.Add(new MenuItem
+        {
+            Header = $"Open windows ({group.Windows.Count})",
+            IsEnabled = false,
+        });
+
+        for (var i = 0; i < group.Windows.Count; i++)
+        {
+            var window = group.Windows[i];
+            var handle = window.Handle;
+            var entry = new MenuItem
+            {
+                Header = EscapeMenuHeader(WindowMenuTitle(window, i)),
+                IsCheckable = true,
+                IsChecked = window.IsActive,
+            };
+            entry.Click += (_, _) =>
+            {
+                var current = FindGroup(groupKey);
+                if (current is not null && current.Windows.Any(w => w.Handle == handle))
+                {
+                    _tracker.ActivateWindow(handle);
+                }
+            };
+            menu.Items.Add(entry);
+        }
+
+        menu.Items.Add(new Separator());
     }
 
     private ImageSource TrashIcon()
@@ -722,7 +830,7 @@ public partial class DockWindow : Window, IDisposable
 
     private void OnRootMouseMove(object sender, MouseEventArgs e)
     {
-        if (_items.Count == 0)
+        if (_items.Count == 0 || _dragItem is not null)
         {
             return;
         }
@@ -734,7 +842,7 @@ public partial class DockWindow : Window, IDisposable
 
     private void OnRootMouseLeave(object sender, MouseEventArgs e)
     {
-        if (_items.Count == 0)
+        if (_items.Count == 0 || _dragItem is not null)
         {
             return;
         }
@@ -743,9 +851,351 @@ public partial class DockWindow : Window, IDisposable
         UpdateTargetScales(double.NaN);
     }
 
+    private void OnItemDragStarted(DockItem item, DockItemElement element, Point screenPoint)
+    {
+        if (_disposed || _dragItem is not null || !CanDragItem(item) || !ReferenceEquals(item.Element, element))
+        {
+            return;
+        }
+
+        var childIndex = Strip.IndexOf(element);
+        var appCount = _items.Count - 3; // Finder + Launcher on the left, Recycle Bin on the right are fixed.
+        if (childIndex < 2 || childIndex > 1 + appCount || appCount <= 0)
+        {
+            return;
+        }
+
+        ClearHover();
+        ResetHoverState();
+
+        _dragItem = item;
+        _dragElement = element;
+        _dragOriginalOrder = _items.GetRange(2, appCount);
+        _dragGrabOffsetX = Strip.PointFromScreen(screenPoint).X - Strip.SlotCenterX(Strip.IndexOf(element));
+
+        _dragShadow ??= new DropShadowEffect
+        {
+            BlurRadius = 16,
+            ShadowDepth = 4,
+            Direction = 270,
+            Opacity = 0.46,
+            Color = Colors.Black,
+            RenderingBias = RenderingBias.Quality,
+        };
+        element.Effect = _dragShadow;
+        element.RenderTransformOrigin = new Point(0.5, 0.5);
+        Panel.SetZIndex(element, 50);
+        UpdateDragVisual(screenPoint, allowReorder: false);
+    }
+
+    private void OnItemDragMoved(DockItem item, DockItemElement element, Point screenPoint)
+    {
+        if (!ReferenceEquals(item, _dragItem) || !ReferenceEquals(element, _dragElement))
+        {
+            return;
+        }
+
+        if (Keyboard.IsKeyDown(Key.Escape))
+        {
+            element.CancelDrag();
+            CancelActiveDrag(restoreOrder: true);
+            return;
+        }
+
+        UpdateDragVisual(screenPoint, allowReorder: true);
+    }
+
+    private void OnItemDragCompleted(DockItem item, DockItemElement element, Point screenPoint, bool cancelled)
+    {
+        if (!ReferenceEquals(item, _dragItem) || !ReferenceEquals(element, _dragElement))
+        {
+            return;
+        }
+
+        if (cancelled)
+        {
+            CancelActiveDrag(restoreOrder: true);
+            return;
+        }
+
+        // The pointer-up point decides the final position (the last mouse-move may have been a
+        // pixel away); then clean up the lifted icon before committing the order.
+        UpdateDragVisual(screenPoint, allowReorder: true);
+        var moved = DragOrderChanged();
+        FinishDragVisuals();
+        _dragItem = null;
+        _dragElement = null;
+
+        if (moved)
+        {
+            CommitDragOrder(item);
+        }
+        else
+        {
+            _dragOriginalOrder = null;
+            RebuildItems(force: false);
+        }
+
+        RestoreHoverAfterDrag(screenPoint);
+        if (_deferredRebuild)
+        {
+            _deferredRebuild = false;
+            RebuildItems(force: false);
+        }
+    }
+
+    private static bool CanDragItem(DockItem item)
+        => !item.IsFinder
+            && !item.IsLauncher
+            && !item.IsTrash
+            && (item.Pin is not null || item.Group is not null);
+
+    private void UpdateDragVisual(Point screenPoint, bool allowReorder)
+    {
+        if (_dragItem is not { Element: { } element })
+        {
+            return;
+        }
+
+        var childIndex = Strip.IndexOf(element);
+        if (childIndex < 0)
+        {
+            return;
+        }
+
+        var pointerInStrip = Strip.PointFromScreen(screenPoint);
+        if (allowReorder)
+        {
+            // The app icons occupy child indices 2..Count-3 (Finder, Launchpad on the left;
+            // separator and Recycle Bin on the right). All app slots are the same width and all
+            // scales are frozen at 1 while dragging, so evenly spaced slot centres map the
+            // pointer to a target slot directly.
+            var appCount = Strip.Children.Count - 4;
+            if (appCount > 0)
+            {
+                var firstCenter = Strip.SlotCenterX(2);
+                var step = Strip.IconSize + EffectiveSpacing(Strip.BaseWidths());
+                var targetApp = step > 0
+                    ? (int)Math.Round((pointerInStrip.X - firstCenter) / step)
+                    : 0;
+                targetApp = Math.Clamp(targetApp, 0, appCount - 1);
+                var desiredChildIndex = 2 + targetApp;
+                if (childIndex != desiredChildIndex)
+                {
+                    MoveAppItem(childIndex, desiredChildIndex);
+                    childIndex = Strip.IndexOf(element);
+                    if (childIndex < 0)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+
+        var slotCenter = Strip.SlotCenterX(childIndex);
+        var offsetX = pointerInStrip.X - _dragGrabOffsetX - slotCenter;
+        const double lift = 3.0;
+        var transform = element.RenderTransform as TransformGroup;
+        if (transform is null || transform.Children.Count != 2)
+        {
+            transform = new TransformGroup();
+            transform.Children.Add(new ScaleTransform(1.16, 1.16));
+            transform.Children.Add(new TranslateTransform());
+            element.RenderTransform = transform;
+        }
+
+        if (transform.Children[1] is TranslateTransform translate)
+        {
+            translate.X = offsetX;
+            translate.Y = -lift;
+        }
+    }
+
+    private void MoveAppItem(int oldChildIndex, int newChildIndex)
+    {
+        if (oldChildIndex < 2
+            || newChildIndex < 2
+            || oldChildIndex >= _items.Count - 1
+            || newChildIndex >= _items.Count - 1
+            || oldChildIndex == newChildIndex)
+        {
+            return;
+        }
+
+        var item = _items[oldChildIndex];
+        if (item.Element is null)
+        {
+            return;
+        }
+
+        _items.RemoveAt(oldChildIndex);
+        _items.Insert(newChildIndex, item);
+        Strip.Children.Remove(item.Element);
+        Strip.Children.Insert(newChildIndex, item.Element);
+        ApplyLayout(CurrentOrUnitScales());
+    }
+
+    private bool DragOrderChanged()
+    {
+        if (_dragOriginalOrder is null)
+        {
+            return false;
+        }
+
+        var count = _dragOriginalOrder.Count;
+        for (var i = 0; i < count; i++)
+        {
+            if (!ReferenceEquals(_items[2 + i], _dragOriginalOrder[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void CancelActiveDrag(bool restoreOrder)
+    {
+        if (_dragItem is null)
+        {
+            return;
+        }
+
+        if (restoreOrder)
+        {
+            RestoreOriginalOrder();
+        }
+        else
+        {
+            _dragOriginalOrder = null;
+        }
+
+        FinishDragVisuals();
+        _dragItem = null;
+        _dragElement = null;
+        ApplyLayout(CurrentOrUnitScales());
+        if (_deferredRebuild)
+        {
+            _deferredRebuild = false;
+            RebuildItems(force: false);
+        }
+    }
+
+    private void RestoreOriginalOrder()
+    {
+        if (_dragOriginalOrder is not { } original)
+        {
+            return;
+        }
+
+        var appCount = original.Count;
+        _items.RemoveRange(2, appCount);
+        _items.InsertRange(2, original);
+        foreach (var item in original)
+        {
+            if (item.Element is not null)
+            {
+                Strip.Children.Remove(item.Element);
+            }
+        }
+
+        for (var i = 0; i < original.Count; i++)
+        {
+            if (original[i].Element is { } element)
+            {
+                Strip.Children.Insert(2 + i, element);
+            }
+        }
+
+        _dragOriginalOrder = null;
+        ApplyLayout(CurrentOrUnitScales());
+    }
+
+    private void FinishDragVisuals()
+    {
+        if (_dragElement is { } element)
+        {
+            element.RenderTransform = null;
+            element.RenderTransformOrigin = new Point(0, 0);
+            element.Effect = null;
+            Panel.SetZIndex(element, 0);
+        }
+    }
+
+    private void CommitDragOrder(DockItem dragged)
+    {
+        var settings = _settingsStore.Settings;
+        if (dragged.Pin is null)
+        {
+            PinnedApp? pin = null;
+            if (dragged.Group is { } group)
+            {
+                pin = FindCatalogEntry(group)?.ToPinned();
+                if (pin is null && group.Windows.Count > 0 && group.Windows[0].ExecutablePath.Length > 0)
+                {
+                    var exe = group.Windows[0].ExecutablePath;
+                    pin = new PinnedApp
+                    {
+                        Id = "dock:" + group.Key,
+                        Name = dragged.Name,
+                        TargetPath = exe,
+                        IconPath = exe,
+                        IconIndex = 0,
+                    };
+                }
+            }
+
+            if (pin is null)
+            {
+                RestoreOriginalOrder();
+                RebuildItems(force: false);
+                return;
+            }
+
+            // Dragging a running, unpinned app to a new slot keeps it there by pinning it at the
+            // dropped position, so the arrangement survives the app quitting or Harbor restarting.
+            dragged.Pin = pin;
+        }
+
+        var orderedVisible = new List<PinnedApp>();
+        foreach (var item in _items)
+        {
+            if (item.Pin is { } pin)
+            {
+                orderedVisible.Add(pin);
+            }
+        }
+
+        var next = DockOrder.ApplyVisibleOrder(settings.PinnedApps, orderedVisible);
+        if (next.SequenceEqual(settings.PinnedApps))
+        {
+            _dragOriginalOrder = null;
+            RebuildItems(force: false);
+            return;
+        }
+
+        settings.PinnedApps.Clear();
+        settings.PinnedApps.AddRange(next);
+        _dragOriginalOrder = null;
+        SaveSettings();
+        RebuildItems(force: false);
+    }
+
+    private void RestoreHoverAfterDrag(Point screenPoint)
+    {
+        if (_disposed || Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        // Put the Dock back under the pointer's magnification after the drop.
+        var local = PointFromScreen(screenPoint);
+        UpdateTargetScales(local.X - ActualWidth / 2.0);
+    }
+
     private void OnContextMenuOpening(object? sender, ContextMenuEventArgs e)
     {
-        if (_disposed)
+        if (_disposed || _dragItem is not null)
         {
             return;
         }
@@ -1125,6 +1575,7 @@ public partial class DockWindow : Window, IDisposable
         _pillY = pillTop;
         _pillW = pillWidth;
         _pillH = pillHeight;
+        _maxPillW = maxPillWidth;
 
         UpdateLayout();
         SyncBackdrop();
@@ -1163,8 +1614,14 @@ public partial class DockWindow : Window, IDisposable
 
         if (item.IsFinder)
         {
-            AddMenuItem(menu, "Open new Finder window", LaunchNewFinderWindow);
             var finderGroup = item.Group ?? FindGroup(CreateFinderPin().MatchKey);
+            if (finderGroup is not null)
+            {
+                var finderGroupKey = finderGroup.Key;
+                AddWindowList(menu, finderGroup, finderGroupKey);
+            }
+
+            AddMenuItem(menu, "Open new Finder window", LaunchNewFinderWindow);
             if (finderGroup is not null)
             {
                 var finderGroupKey = finderGroup.Key;
@@ -1213,9 +1670,14 @@ public partial class DockWindow : Window, IDisposable
 
         if (item.Pin is { } pin)
         {
+            var group = item.Group ?? PinMatcher.FindGroup(pin, _tracker.Groups);
+            if (group is not null)
+            {
+                AddWindowList(menu, group, group.Key);
+            }
+
             AddMenuItem(menu, "Open new window", () => ShellLauncher.Launch(pin));
 
-            var group = item.Group ?? PinMatcher.FindGroup(pin, _tracker.Groups);
             if (group is not null)
             {
                 var groupKey = group.Key;
@@ -1240,6 +1702,7 @@ public partial class DockWindow : Window, IDisposable
         else if (item.Group is { } group)
         {
             var key = group.Key;
+            AddWindowList(menu, group, key);
             if (FindCatalogEntry(group) is not null)
             {
                 AddMenuItem(menu, "Pin to Dock", () => PinGroup(key));

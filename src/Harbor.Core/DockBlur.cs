@@ -143,6 +143,49 @@ public static class DockBlur
         }
     }
 
+    /// <summary>
+    /// Scales every colour channel by <paramref name="factor"/> (1 leaves colours unchanged) to
+    /// lift the blurred backdrop before the glass tint is composited, keeping the frosted glass
+    /// luminous instead of muddy. Channels are clamped to 0..255 and alpha is written opaque.
+    /// </summary>
+    public static void Brighten(byte[] pixels, int width, int height, double factor)
+    {
+        if (width <= 0 || height <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(width));
+        }
+
+        var bytes = width * height * BytesPerPixel;
+        if (pixels.Length < bytes)
+        {
+            throw new ArgumentException("Buffer is smaller than the requested image.");
+        }
+
+        if (double.IsNaN(factor) || factor <= 0)
+        {
+            factor = 1;
+        }
+
+        var fixedFactor = (int)Math.Round(factor * 256.0);
+        if (fixedFactor == 256)
+        {
+            for (var i = 0; i < bytes; i += BytesPerPixel)
+            {
+                pixels[i + 3] = 255;
+            }
+
+            return;
+        }
+
+        for (var i = 0; i < bytes; i += BytesPerPixel)
+        {
+            pixels[i] = ClampToByte((pixels[i] * fixedFactor) >> 8);
+            pixels[i + 1] = ClampToByte((pixels[i + 1] * fixedFactor) >> 8);
+            pixels[i + 2] = ClampToByte((pixels[i + 2] * fixedFactor) >> 8);
+            pixels[i + 3] = 255;
+        }
+    }
+
     /// <summary>Copies a sub-rectangle out of a BGRA32 image.</summary>
     public static void Crop(
         byte[] source,

@@ -15,11 +15,11 @@ internal static class PanelIcons
     public const string WifiArcs = "M 5.07,11.37 A 9.8,9.8 0 0 1 18.93,11.37 M 7.33,13.64 A 6.6,6.6 0 0 1 16.67,13.64 M 9.6,15.9 A 3.4,3.4 0 0 1 14.4,15.9";
     public const string WifiDot = "F1 M 10.2,17 A 1.8,1.8 0 1 0 13.8,17 A 1.8,1.8 0 1 0 10.2,17 Z";
     public const string WifiSlash = "M 3.2,3.2 L 20.8,20.8";
-    public const string Bluetooth = "M 7.2,6.8 L 16.4,16 L 12,20.4 L 12,3.6 L 16.4,8 L 7.2,17.2";
-    public const string Speaker = "F1 M 3.2,9.2 L 6.8,9.2 L 11.6,5.2 L 11.6,18.8 L 6.8,14.8 L 3.2,14.8 Z";
+    public const string Bluetooth = "M 7.2,6.8 L 15.834,15.434 Q 16.4,16 15.834,16.566 L 12.566,19.834 Q 12,20.4 12,19.6 L 12,4.4 Q 12,3.6 12.566,4.166 L 15.834,7.434 Q 16.4,8 15.834,8.566 L 7.2,17.2";
+    public const string Speaker = "F1 M 3.2,10.2 Q 3.2,9.2 4.2,9.2 L 5.8,9.2 Q 6.8,9.2 7.568,8.56 L 10.832,5.84 Q 11.6,5.2 11.6,6.2 L 11.6,17.8 Q 11.6,18.8 10.832,18.16 L 7.568,15.44 Q 6.8,14.8 5.8,14.8 L 4.2,14.8 Q 3.2,14.8 3.2,13.8 Z";
     public const string SpeakerWaves = "M 14.3,9.1 A 4.2,4.2 0 0 1 14.3,14.9 M 16.9,6.6 A 7.9,7.9 0 0 1 16.9,17.4";
     public const string SpeakerMute = "M 14.6,9.8 L 19.4,14.6 M 19.4,9.8 L 14.6,14.6";
-    public const string BatteryBolt = "F1 M 13.2,2.6 L 9.2,7.4 H 11.9 L 10.8,11.4 L 14.8,6.2 H 12.1 Z";
+    public const string BatteryBolt = "F1 M 13.054,3.078 Q 13.2,2.6 12.88,2.984 L 9.52,7.016 Q 9.2,7.4 9.7,7.4 L 11.4,7.4 Q 11.9,7.4 11.767,7.882 L 10.933,10.918 Q 10.8,11.4 11.105,11.004 L 14.495,6.596 Q 14.8,6.2 14.3,6.2 L 12.6,6.2 Q 12.1,6.2 12.246,5.722 Z";
     public const string Lock = "M 7,10.5 H 17 A 1.5,1.5 0 0 1 18.5,12 V 19 A 1.5,1.5 0 0 1 17,20.5 H 7 A 1.5,1.5 0 0 1 5.5,19 V 12 A 1.5,1.5 0 0 1 7,10.5 Z M 8.3,10.5 V 8 A 3.7,3.7 0 0 1 15.7,8 V 10.5";
     public const string Check = "M 1,5.2 L 4.6,8.8 L 10.2,1.6";
     public const string Sun = "M 8.2,12 A 3.8,3.8 0 1 1 15.8,12 A 3.8,3.8 0 1 1 8.2,12 Z M 12,2.6 V 5 M 12,19 V 21.4 M 2.6,12 H 5 M 19,12 H 21.4 M 5.35,5.35 L 7.05,7.05 M 16.95,16.95 L 18.65,18.65 M 18.65,5.35 L 16.95,7.05 M 7.05,16.95 L 5.35,18.65";
@@ -411,7 +411,7 @@ internal sealed class PanelTile : Border
         _onClick = onClick;
         Width = width;
         Height = height;
-        CornerRadius = new CornerRadius(12);
+        CornerRadius = new CornerRadius(14);
         Padding = new Thickness(10, 8, 10, 9);
         Background = _palette.TileBackground;
         Cursor = onClick is not null ? Cursors.Hand : Cursors.Arrow;
@@ -507,7 +507,7 @@ internal sealed class BatteryGlyph : Viewbox
             Fill = Brushes.Transparent,
         };
         _cap = new Path { Data = Geometry.Parse("F1 M 22.7,4.7 C 23.8,5.1 24.2,5.7 24.2,7 C 24.2,8.3 23.8,8.9 22.7,9.3 Z") };
-        _fill = new Border { Width = 17, Height = 8, CornerRadius = new CornerRadius(1.3) };
+        _fill = new Border { Width = 17, Height = 8, CornerRadius = new CornerRadius(2.2) };
         Canvas.SetLeft(_fill, 2.5);
         Canvas.SetTop(_fill, 3);
         _bolt = new Path

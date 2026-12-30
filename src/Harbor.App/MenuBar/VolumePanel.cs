@@ -65,7 +65,7 @@ internal sealed class VolumePanel : SystemPanel
         var card = new Border
         {
             Height = 56,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(14),
             Padding = new Thickness(8, 0, 14, 0),
             Margin = new Thickness(12, 10, 12, 0),
         };

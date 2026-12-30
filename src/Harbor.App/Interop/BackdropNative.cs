@@ -13,6 +13,8 @@ internal static class BackdropNative
     private const int AccentDisabled = 0;
     private const int AccentEnableAcrylicBlurBehind = 4;
     private const int AccentFlagDrawAllBorders = 2;
+    private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmWindowCornerRound = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct AccentPolicy
@@ -34,44 +36,25 @@ internal static class BackdropNative
     [DllImport("user32.dll", SetLastError = true)]
     private static extern int SetWindowCompositionAttribute(nint hwnd, ref WindowCompositionAttributeData data);
 
-    [DllImport("gdi32.dll")]
-    private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int widthEllipse, int heightEllipse);
-
-    [DllImport("user32.dll")]
-    private static extern int SetWindowRgn(nint hwnd, nint hRgn, [MarshalAs(UnmanagedType.Bool)] bool redraw);
-
-    [DllImport("gdi32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteObject(nint hObject);
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
     /// <summary>
-    /// Give a window a rounded window region (physical pixels). Used on acrylic popup cards so
-    /// the blur is clipped to the rounded outline.
+    /// Ask DWM (Windows 11) to round the window's own corners. Unlike a GDI window region this
+    /// also clips the acrylic backdrop and is anti-aliased, so the popup corners stay smooth.
+    /// Returns false on older Windows, where the caller falls back to an opaque WPF card.
     /// </summary>
-    public static bool ApplyRoundedRegion(nint hwnd, int widthPx, int heightPx, int radiusPx)
+    public static bool ApplyRoundedCorners(nint hwnd)
     {
-        if (hwnd == 0 || widthPx <= 0 || heightPx <= 0)
+        if (hwnd == 0)
         {
             return false;
         }
 
         try
         {
-            var diameter = Math.Max(2, radiusPx * 2);
-            var region = CreateRoundRectRgn(0, 0, widthPx + 1, heightPx + 1, diameter, diameter);
-            if (region == 0)
-            {
-                return false;
-            }
-
-            if (SetWindowRgn(hwnd, region, true) == 0)
-            {
-                DeleteObject(region);
-                return false;
-            }
-
-            // SetWindowRgn owns the region on success.
-            return true;
+            var preference = DwmWindowCornerRound;
+            return DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref preference, sizeof(int)) == 0;
         }
         catch (Exception)
         {

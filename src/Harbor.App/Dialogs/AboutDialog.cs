@@ -4,6 +4,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Harbor.App.Controls;
 using Harbor.App.MenuBar;
 using Harbor.App.Services;
 using Microsoft.Win32;
@@ -20,22 +21,12 @@ internal sealed class AboutDialog : HarborDialog
         var root = new StackPanel();
 
         var header = new StackPanel { Orientation = Orientation.Horizontal };
-        var badge = new Border
+        var badge = new HarborLivingOrb
         {
             Width = 52,
             Height = 52,
-            CornerRadius = new CornerRadius(13),
-            Background = palette.Accent,
-            Child = new TextBlock
-            {
-                Text = "H",
-                FontFamily = BarFonts.Ui,
-                FontSize = 28,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
         };
         var titles = new StackPanel
         {

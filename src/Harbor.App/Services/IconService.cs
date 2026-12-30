@@ -14,6 +14,8 @@ public sealed class IconService
     private readonly Dictionary<string, BitmapSource?> _cache = new(StringComparer.OrdinalIgnoreCase);
     private static BitmapSource? _finderIcon;
     private static BitmapSource? _launcherIcon;
+    private static BitmapSource? _resourceMonitorIcon;
+    private static BitmapSource? _harborIcon;
 
     public BitmapSource? Get(string? path, int index = 0)
     {
@@ -30,6 +32,11 @@ public sealed class IconService
         }
 
         var icon = Load(expanded, index);
+        if (icon is not null)
+        {
+            icon = MacIconStyler.Style(icon);
+        }
+
         _cache[key] = icon;
         return icon;
     }
@@ -37,6 +44,30 @@ public sealed class IconService
     /// <summary>Icon for a shortcut/app entry, falling back to the target executable and a letter tile.</summary>
     public ImageSource Resolve(string? iconPath, int iconIndex, string? targetPath, string fallbackName)
     {
+        if (MacIconCatalog.IsFinder(fallbackName, targetPath, iconPath))
+        {
+            return GetFinderIcon();
+        }
+
+        if (MacIconCatalog.IsRestoreHarbor(fallbackName))
+        {
+            return GetHarborIcon();
+        }
+
+        if (MacIconCatalog.IsResourceMonitor(fallbackName))
+        {
+            _resourceMonitorIcon ??= MacIconStyler.CreateResourceMonitorIcon();
+            return _resourceMonitorIcon;
+        }
+
+        // Prefer the bundled Mac icon pack; anything outside the pack is wrapped in the
+        // same Big Sur tile treatment by Get().
+        var macIcon = MacIconCatalog.Resolve(fallbackName, targetPath, iconPath);
+        if (macIcon is not null)
+        {
+            return macIcon;
+        }
+
         return (ImageSource?)Get(iconPath, iconIndex)
             ?? Get(targetPath)
             ?? LetterTile(fallbackName);
@@ -56,10 +87,19 @@ public sealed class IconService
         return _launcherIcon;
     }
 
-    /// <summary>
-    /// Windows' own Recycle Bin icon (empty or full) at 256 px, falling back to a letter tile
-    /// if the shell cannot provide it.
-    /// </summary>
+    /// <summary>Harbor's own orb icon, used for Harbor's recovery shortcut instead of the PowerShell icon.</summary>
+    public ImageSource GetHarborIcon()
+    {
+        if (_harborIcon is null)
+        {
+            var exePath = Environment.ProcessPath;
+            _harborIcon = (exePath is not null ? Get(exePath) : null) ?? LetterTile("Harbor");
+        }
+
+        return _harborIcon;
+    }
+
+    /// <summary>macOS-style Trash icon (empty or full) at 256 px.</summary>
     public ImageSource GetRecycleBinIcon(bool full, string fallbackName)
     {
         var key = full ? "recycle:full" : "recycle:empty";
@@ -68,21 +108,7 @@ public sealed class IconService
             return cached;
         }
 
-        BitmapSource? icon = null;
-        var hicon = StockIconNative.GetRecycleBinIcon(full);
-        if (hicon != nint.Zero)
-        {
-            try
-            {
-                icon = Convert(hicon);
-            }
-            finally
-            {
-                NativeMethods.DestroyIcon(hicon);
-            }
-        }
-
-        icon ??= LetterTile(fallbackName);
+        var icon = MacIconStyler.CreateTrashIcon(full);
         _cache[key] = icon;
         return icon;
     }
@@ -155,6 +181,7 @@ public sealed class IconService
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
+            dc.PushTransform(MacIconStyler.ContentTransform);
             var bounds = new Rect(8, 8, 240, 240);
             var background = new LinearGradientBrush
             {
@@ -230,6 +257,7 @@ public sealed class IconService
             };
             smilePen.Freeze();
             dc.DrawGeometry(null, smilePen, smile);
+            dc.Pop();
         }
 
         return Render(visual);
@@ -240,6 +268,7 @@ public sealed class IconService
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
+            dc.PushTransform(MacIconStyler.ContentTransform);
             var bounds = new Rect(8, 8, 240, 240);
             var background = new LinearGradientBrush
             {
@@ -274,6 +303,8 @@ public sealed class IconService
                 var y = start + (i / 3) * (cell + gap);
                 dc.DrawRoundedRectangle(brush, null, new Rect(x, y, cell, cell), 10, 10);
             }
+
+            dc.Pop();
         }
 
         return Render(visual);
@@ -287,54 +318,6 @@ public sealed class IconService
         return bitmap;
     }
 
-    /// <summary>Simple letter tile for apps whose icon cannot be extracted.</summary>
-    public static BitmapSource LetterTile(string name)
-    {
-        var size = 128;
-        var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen())
-        {
-            var hue = Math.Abs(name.GetHashCode(StringComparison.OrdinalIgnoreCase)) % 360;
-            var color = ColorFromHsl(hue, 0.45, 0.45);
-            dc.DrawRoundedRectangle(
-                new SolidColorBrush(color),
-                null,
-                new Rect(0, 0, size, size),
-                size * 0.22,
-                size * 0.22);
-
-            var text = string.IsNullOrWhiteSpace(name) ? "?" : name.Trim()[..1].ToUpperInvariant();
-            var formatted = new FormattedText(
-                text,
-                System.Globalization.CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight,
-                new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
-                size * 0.52,
-                Brushes.White,
-                1.0);
-            dc.DrawText(formatted, new Point((size - formatted.Width) / 2, (size - formatted.Height) / 2));
-        }
-
-        var bitmap = new RenderTargetBitmap(size, size, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(visual);
-        bitmap.Freeze();
-        return bitmap;
-    }
-
-    private static Color ColorFromHsl(double h, double s, double l)
-    {
-        var c = (1 - Math.Abs(2 * l - 1)) * s;
-        var x = c * (1 - Math.Abs((h / 60.0) % 2 - 1));
-        var m = l - c / 2;
-        (double r, double g, double b) = h switch
-        {
-            < 60 => (c, x, 0.0),
-            < 120 => (x, c, 0.0),
-            < 180 => (0.0, c, x),
-            < 240 => (0.0, x, c),
-            < 300 => (x, 0.0, c),
-            _ => (c, 0.0, x),
-        };
-        return Color.FromRgb((byte)((r + m) * 255), (byte)((g + m) * 255), (byte)((b + m) * 255));
-    }
+    /// <summary>Big Sur-style tinted letter tile for apps whose icon cannot be extracted.</summary>
+    public static BitmapSource LetterTile(string name) => MacIconStyler.CreateLetterTile(name);
 }

@@ -283,9 +283,10 @@ public partial class App : Application
 
         try
         {
+            var started = Environment.TickCount64;
             _launchpad.ShowOverlay(_catalog, _settingsStore.Settings.Launcher);
             _bar?.SetLaunchpadOpen(true);
-            Log.Info("Launchpad opened.");
+            Log.Info($"Launchpad opened in {Environment.TickCount64 - started} ms.");
         }
         catch (Exception ex)
         {

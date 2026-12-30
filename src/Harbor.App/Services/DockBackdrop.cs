@@ -21,11 +21,12 @@ namespace Harbor.App.Services;
 /// </summary>
 internal sealed class DockBackdrop : IDisposable
 {
-    private const int ActivePollMs = 100;
+    private const int ActivePollMs = 48;
     private const int IdlePollMs = 600;
-    private const int ActiveHoldMs = 1500;
-    private const double BlurRadiusDip = 14.0;
-    private const double Saturation = 1.16;
+    private const int ActiveHoldMs = 2000;
+    private const double BlurRadiusDip = 12.0;
+    private const double Saturation = 1.38;
+    private const double Brightness = 1.06;
     private const int BlurPasses = 3;
 
     private readonly Dispatcher _dispatcher;
@@ -126,10 +127,9 @@ internal sealed class DockBackdrop : IDisposable
             return true;
         }
 
-        // Geometry changed: keep the pill on its opaque fallback until a frame for the new
-        // rectangle arrives, rather than stretching the previous sample.
+        // Geometry changed: keep showing the previous blurred frame stretched until a fresh one
+        // for the new rectangle arrives, so resizing or pinning never flashes the opaque fallback.
         _active = true;
-        _hasFrame = false;
         _uiPillLeft = pillLeft;
         _uiPillTop = pillTop;
         _uiPillWidth = pillWidth;
@@ -509,6 +509,7 @@ internal sealed class DockBackdrop : IDisposable
             var captureBottom = Math.Min(config.PillTop + config.PillHeight + margin, config.ScreenY + config.ScreenHeight);
             if (captureRight <= captureLeft || captureBottom <= captureTop)
             {
+                Log.Warn("Dock backdrop: empty capture rectangle");
                 return null;
             }
 
@@ -521,6 +522,7 @@ internal sealed class DockBackdrop : IDisposable
             {
                 if (!MagnifierNative.MagInitialize())
                 {
+                    Log.Warn("Dock backdrop: MagInitialize failed");
                     return null;
                 }
 
@@ -545,6 +547,7 @@ internal sealed class DockBackdrop : IDisposable
                     nint.Zero);
                 if (hwnd == nint.Zero)
                 {
+                    Log.Warn("Dock backdrop: CreateWindowEx(Magnifier) failed");
                     MagnifierNative.MagUninitialize();
                     return null;
                 }
@@ -572,6 +575,7 @@ internal sealed class DockBackdrop : IDisposable
                 state._callback = callback;
                 if (!MagnifierNative.MagSetImageScalingCallback(hwnd, callback))
                 {
+                    Log.Warn("Dock backdrop: MagSetImageScalingCallback failed");
                     state.Dispose();
                     return null;
                 }
@@ -579,6 +583,7 @@ internal sealed class DockBackdrop : IDisposable
                 var transform = MagnifierNative.MAGTRANSFORM.Identity;
                 if (!MagnifierNative.MagSetWindowTransform(hwnd, ref transform))
                 {
+                    Log.Warn("Dock backdrop: MagSetWindowTransform failed");
                     state.Dispose();
                     return null;
                 }
@@ -588,6 +593,7 @@ internal sealed class DockBackdrop : IDisposable
                     var filters = new[] { config.ExcludeWindow };
                     if (!MagnifierNative.MagSetWindowFilterList(hwnd, MagnifierNative.MwFilterModeExclude, filters.Length, filters))
                     {
+                        Log.Warn("Dock backdrop: MagSetWindowFilterList failed");
                         state.Dispose();
                         return null;
                     }
@@ -595,6 +601,7 @@ internal sealed class DockBackdrop : IDisposable
 
                 if (!MagnifierNative.MagSetWindowSource(hwnd, state._sourceRect))
                 {
+                    Log.Warn("Dock backdrop: MagSetWindowSource failed");
                     state.Dispose();
                     return null;
                 }
@@ -604,6 +611,7 @@ internal sealed class DockBackdrop : IDisposable
             }
             catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
             {
+                Log.Warn("Dock backdrop: magnifier API missing", ex);
                 if (hwnd != nint.Zero)
                 {
                     try
@@ -659,6 +667,7 @@ internal sealed class DockBackdrop : IDisposable
                 desiredHeight);
             DockBlur.Blur(_expanded, _scratch, desiredWidth, desiredHeight, _blurRadius, BlurPasses);
             DockBlur.Saturate(_expanded, desiredWidth, desiredHeight, Saturation);
+            DockBlur.Brighten(_expanded, desiredWidth, desiredHeight, Brightness);
             var output = _output ??= _owner.RentFrameBuffer(_pillWidth * _pillHeight * DockBlur.BytesPerPixel);
             DockBlur.Crop(_expanded, desiredWidth, _margin, _margin, output, _pillWidth, _pillHeight);
             _output = null;

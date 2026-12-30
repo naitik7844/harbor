@@ -11,6 +11,12 @@
     <Resource Include="Assets\Fonts\Inter-SemiBold.ttf" />
   </ItemGroup>
 
+  <!-- Bundled macOS-style icon replacements (MIT; see Assets/MacIcons/CREDITS.md). -->
+  <ItemGroup>
+    <Resource Include="Assets\MacIcons\*.png" />
+    <Content Include="Assets\MacIcons\LICENSE-*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <!-- UseWindowsForms pulls in WinForms/Drawing implicit usings that clash with WPF types.
        The tray service uses fully-qualified WinForms names instead. -->
   <ItemGroup>

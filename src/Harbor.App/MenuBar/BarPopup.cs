@@ -51,6 +51,7 @@ public sealed class BarPopup : Window, IDisposable
     private bool _beside;
     private bool _shown;
     private bool _closing;
+    private bool _roundedCorners;
     private bool _mouseWasDown;
     private bool _escWasDown;
     private nint _foregroundAtOpen;
@@ -75,7 +76,7 @@ public sealed class BarPopup : Window, IDisposable
 
         _frame = new Border
         {
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1),
             RenderTransform = _translate,
         };
@@ -113,12 +114,11 @@ public sealed class BarPopup : Window, IDisposable
     /// </summary>
     public Func<Point, bool>? PressExempt { get; set; }
 
-    public void SetContent(FrameworkElement content, double cornerRadius = 10)
+    public void SetContent(FrameworkElement content, double cornerRadius = 12)
     {
         _frame.CornerRadius = new CornerRadius(cornerRadius);
         _frame.Child = content;
         _shadow.SetPalette(_theme.Palette, cornerRadius);
-        ApplyRegion();
     }
 
     /// <summary>Show below <paramref name="anchorVisual"/>, aligned to its left, right or centre.</summary>
@@ -163,7 +163,6 @@ public sealed class BarPopup : Window, IDisposable
 
         Width = width;
         Height = height;
-        ApplyRegion();
         PlaceCard(AlignedLeft(), _anchorDip.Bottom + _offsetY);
     }
 
@@ -292,8 +291,8 @@ public sealed class BarPopup : Window, IDisposable
         var exStyle = NativeMethods.GetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
         exStyle |= NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE;
         NativeMethods.SetWindowLongPtr(_hwnd, NativeMethods.GWL_EXSTYLE, (nint)exStyle);
-        ApplyBackdrop();
-        ApplyRegion();
+        _roundedCorners = BackdropNative.ApplyRoundedCorners(_hwnd);
+        ApplyTheme();
     }
 
     private void OnThemeChanged()
@@ -310,7 +309,9 @@ public sealed class BarPopup : Window, IDisposable
     {
         var palette = _theme.Palette;
         _frame.BorderBrush = palette.PopupBorder;
-        _frame.Background = palette.UseAcrylic ? HitCarrier : palette.PopupOpaque;
+        // The native acrylic surface is square unless DWM rounds it; on older Windows fall back
+        // to the opaque WPF card so the Border's anti-aliased rounded corners still show cleanly.
+        _frame.Background = palette.UseAcrylic && _roundedCorners ? HitCarrier : palette.PopupOpaque;
         _shadow.SetPalette(palette, _frame.CornerRadius.TopLeft);
         ApplyBackdrop();
     }
@@ -323,33 +324,7 @@ public sealed class BarPopup : Window, IDisposable
         }
 
         var palette = _theme.Palette;
-        BackdropNative.ApplyAcrylic(_hwnd, palette.UseAcrylic, palette.PopupTint);
-    }
-
-    /// <summary>
-    /// Clip the card window to its rounded outline so the backdrop blur follows the rounded
-    /// corners instead of filling a square.
-    /// </summary>
-    private void ApplyRegion()
-    {
-        if (_hwnd == nint.Zero || double.IsNaN(Width) || double.IsNaN(Height) || Width < 1 || Height < 1)
-        {
-            return;
-        }
-
-        // GetDpiForWindow is reliable even during SourceInitialized, when the visual tree is not
-        // attached yet (VisualTreeHelper.GetDpi would still report 96 DPI and the region would
-        // be too small, letting clicks through the lower part of the card).
-        var scale = NativeMethods.GetDpiForWindow(_hwnd) / 96.0;
-        if (scale <= 0)
-        {
-            scale = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        }
-
-        var widthPx = (int)Math.Round(Width * scale);
-        var heightPx = (int)Math.Round(Height * scale);
-        var radiusPx = (int)Math.Round(_frame.CornerRadius.TopLeft * scale);
-        BackdropNative.ApplyRoundedRegion(_hwnd, widthPx, heightPx, radiusPx);
+        BackdropNative.ApplyAcrylic(_hwnd, palette.UseAcrylic && _roundedCorners, palette.PopupTint);
     }
 
     private void MeasureCard()
@@ -358,7 +333,6 @@ public sealed class BarPopup : Window, IDisposable
         var desired = _frame.DesiredSize;
         Width = Math.Max(60, Math.Ceiling(desired.Width));
         Height = Math.Max(36, Math.Ceiling(desired.Height));
-        ApplyRegion();
     }
 
     private void PlaceCard(double cardLeft, double cardTop)

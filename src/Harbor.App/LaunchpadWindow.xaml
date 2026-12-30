@@ -25,7 +25,7 @@
                 HorizontalAlignment="Center"
                 VerticalAlignment="Top"
                 Margin="0,56,0,0"
-                CornerRadius="14"
+                CornerRadius="16"
                 Background="#24FFFFFF"
                 BorderBrush="#38FFFFFF"
                 BorderThickness="1">

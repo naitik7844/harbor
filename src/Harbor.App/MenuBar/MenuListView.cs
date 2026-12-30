@@ -227,7 +227,7 @@ public sealed class MenuListView : StackPanel
             CheckPath = check,
             ChevronPath = chevron,
             Height = 26,
-            CornerRadius = new CornerRadius(5),
+            CornerRadius = new CornerRadius(7),
             Margin = new Thickness(5, 0, 5, 0),
             Background = Brushes.Transparent,
             SnapsToDevicePixels = true,

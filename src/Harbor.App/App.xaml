@@ -18,7 +18,7 @@
                         <Border Background="{DynamicResource HarborMenuSurface}"
                                 BorderBrush="{DynamicResource HarborMenuBorder}"
                                 BorderThickness="1"
-                                CornerRadius="8"
+                                CornerRadius="10"
                                 Padding="10,5">
                             <ContentPresenter />
                         </Border>
@@ -38,7 +38,7 @@
                         <Border Background="{DynamicResource HarborMenuSurface}"
                                 BorderBrush="{DynamicResource HarborMenuBorder}"
                                 BorderThickness="1"
-                                CornerRadius="10"
+                                CornerRadius="12"
                                 Padding="6"
                                 MinWidth="180">
                             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
@@ -55,7 +55,7 @@
                     <ControlTemplate TargetType="{x:Type MenuItem}">
                         <Border x:Name="Bd"
                                 Background="Transparent"
-                                CornerRadius="6"
+                                CornerRadius="8"
                                 Padding="10,7,14,7">
                             <Grid>
                                 <Grid.ColumnDefinitions>

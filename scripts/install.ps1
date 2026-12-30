@@ -80,6 +80,7 @@ if (-not $NoStartMenu) {
     $recoveryShortcut.TargetPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
     $recoveryShortcut.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$installDir\restore-harbor.ps1`""
     $recoveryShortcut.WorkingDirectory = $installDir
+    $recoveryShortcut.IconLocation = "$exePath,0"
     $recoveryShortcut.Description = "Restore the Windows taskbar and appearance after a Harbor crash"
     $recoveryShortcut.Save()
     Write-Host "Recovery shortcut: $recoveryShortcutPath"

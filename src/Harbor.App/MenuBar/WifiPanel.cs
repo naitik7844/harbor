@@ -251,7 +251,7 @@ internal sealed class WifiPanel : SystemPanel
         {
             _palette = theme.Palette;
             Height = 34;
-            CornerRadius = new CornerRadius(6);
+            CornerRadius = new CornerRadius(8);
             Margin = new Thickness(5, 0, 5, 0);
             Padding = new Thickness(9, 0, 10, 0);
             Background = Brushes.Transparent;

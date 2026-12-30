@@ -46,6 +46,7 @@ public sealed class ThemePalette
     public Brush Danger { get; init; } = Brushes.Red;
     public Brush DockOpaque { get; init; } = Brushes.Black;
     public Brush DockBorder { get; init; } = Brushes.Transparent;
+    public Brush DockRim { get; init; } = Brushes.Transparent;
     public Brush DockDotActive { get; init; } = Brushes.White;
     public Brush DockDotRunning { get; init; } = Brushes.White;
     public Brush DockSeparator { get; init; } = Brushes.Gray;
@@ -293,15 +294,18 @@ public sealed class ThemeService : IDisposable
         DialogBackground = Solid(0xFF242428),
         Danger = Solid(0xFFFF453A),
         DockOpaque = Solid(0xFF2F4A68),
-        DockBorder = Solid(0x50FFFFFF),
+        // Bright top rim fading into soft side/bottom edges, like light catching a glass slab.
+        DockBorder = Glass((0.0, 0xA6FFFFFF), (0.42, 0x2EFFFFFF), (0.78, 0x1AFFFFFF), (1.0, 0x59FFFFFF)),
+        DockRim = Glass((0.0, 0x4DFFFFFF), (0.45, 0x12FFFFFF), (1.0, 0x26FFFFFF)),
         DockDotActive = Solid(0xFFFFFFFF),
         DockDotRunning = Solid(0xB3FFFFFF),
         DockSeparator = Solid(0x4DFFFFFF),
         DockSheen = acrylic ? Gradient(0x42, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
-        // Tinted glass drawn over the blurred backdrop: cool top highlight, deep blue middle and
-        // a slightly denser bottom so the pill reads as translucent frosted glass.
+        // Smoky glass drawn over the blurred backdrop: a crisp top gloss highlight, a thin
+        // near-clear band, then a translucent neutral-cool body that deepens gently at the base so
+        // the background colours stay vivid while icons and running dots keep their contrast.
         DockGlass = acrylic
-            ? Glass((0.0, 0x5C9FB6D8), (0.42, 0x662E4466), (1.0, 0x75202F4A))
+            ? Glass((0.0, 0x3DFFFFFF), (0.10, 0x1FFFFFFF), (0.36, 0x33202936), (0.74, 0x42181F2C), (1.0, 0x59101622))
             : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };
@@ -335,13 +339,16 @@ public sealed class ThemeService : IDisposable
         DialogBackground = Solid(0xFFF5F5F7),
         Danger = Solid(0xFFD70015),
         DockOpaque = Solid(0xFFE4EEF8),
-        DockBorder = Solid(0x80FFFFFF),
+        DockBorder = Glass((0.0, 0xB8FFFFFF), (0.45, 0x4DFFFFFF), (0.78, 0x33FFFFFF), (1.0, 0x73FFFFFF)),
+        DockRim = Glass((0.0, 0x66FFFFFF), (0.5, 0x14FFFFFF), (1.0, 0x2EFFFFFF)),
         DockDotActive = Solid(0xFF1D1D1F),
         DockDotRunning = Solid(0x991D1D1F),
         DockSeparator = Solid(0x33000000),
         DockSheen = acrylic ? Gradient(0x73, 0xFF, 0xFF, 0xFF, 0x00, 0xFF, 0xFF, 0xFF) : Brushes.Transparent,
+        // Luminous frosted white glass: strong top gloss, clear middle band, cooler translucent
+        // base so colourful wallpapers glow through while the white icons stay readable.
         DockGlass = acrylic
-            ? Glass((0.0, 0x73FFFFFF), (0.45, 0x59E9F0FA), (1.0, 0x66D7E4F4))
+            ? Glass((0.0, 0x70FFFFFF), (0.10, 0x40FFFFFF), (0.40, 0x3DEEF4FB), (0.75, 0x4AE3ECF7), (1.0, 0x5CD4E0F0))
             : Brushes.Transparent,
         ShadowColor = Colors.Black,
     };

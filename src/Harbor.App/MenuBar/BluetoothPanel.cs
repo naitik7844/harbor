@@ -196,7 +196,7 @@ internal sealed class BluetoothPanel : SystemPanel
         {
             _connected = device.Connected;
             Height = 40;
-            CornerRadius = new CornerRadius(6);
+            CornerRadius = new CornerRadius(9);
             Margin = new Thickness(5, 1, 5, 1);
             Padding = new Thickness(9, 0, 10, 0);
             Background = Brushes.Transparent;

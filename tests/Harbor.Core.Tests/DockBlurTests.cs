@@ -168,6 +168,45 @@ public class DockBlurTests
     }
 
     [Fact]
+    public void Brighten_lifts_colour_and_clamps_highlights()
+    {
+        var pixels = Solid(2, 1, 50, 100, 200, a: 0);
+        pixels[4] = 250;
+        pixels[5] = 255;
+        pixels[6] = 255;
+
+        DockBlur.Brighten(pixels, 2, 1, 1.5);
+
+        Assert.Equal(75, pixels[0]);
+        Assert.Equal(150, pixels[1]);
+        Assert.Equal(255, pixels[2]);
+        Assert.Equal(255, pixels[3]);
+        Assert.Equal(255, pixels[4]);
+        Assert.Equal(255, pixels[5]);
+        Assert.Equal(255, pixels[6]);
+        Assert.Equal(255, pixels[7]);
+    }
+
+    [Fact]
+    public void Brighten_with_unit_or_invalid_factor_only_writes_opaque_alpha()
+    {
+        var pixels = Solid(1, 1, 50, 100, 150, a: 0);
+        var copy = (byte[])pixels.Clone();
+
+        DockBlur.Brighten(pixels, 1, 1, 1.0);
+
+        Assert.Equal(copy[0], pixels[0]);
+        Assert.Equal(copy[1], pixels[1]);
+        Assert.Equal(copy[2], pixels[2]);
+        Assert.Equal(255, pixels[3]);
+
+        pixels[3] = 0;
+        DockBlur.Brighten(pixels, 1, 1, double.NaN);
+        Assert.Equal(copy[0], pixels[0]);
+        Assert.Equal(255, pixels[3]);
+    }
+
+    [Fact]
     public void Saturate_removes_or_boosts_colour_and_clamps_channels()
     {
         var colour = Solid(1, 1, 50, 100, 150);

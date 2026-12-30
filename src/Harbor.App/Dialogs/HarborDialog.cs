@@ -41,7 +41,7 @@ internal abstract class HarborDialog : Window
         var palette = theme.Palette;
         Card = new Border
         {
-            CornerRadius = new CornerRadius(13),
+            CornerRadius = new CornerRadius(15),
             BorderThickness = new Thickness(1),
             Margin = new Thickness(ShadowMargin),
             Padding = new Thickness(24, 22, 24, 20),
@@ -238,7 +238,7 @@ internal abstract class HarborDialog : Window
     {
         var template = new ControlTemplate(typeof(Button));
         var border = new FrameworkElementFactory(typeof(Border));
-        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(7));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
         border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
         border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
         border.SetValue(Border.SnapsToDevicePixelsProperty, true);

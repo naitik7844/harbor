@@ -47,7 +47,7 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
     private const int BluetoothPanelPollTicks = 5;
     private const int BrightnessPanelPollTicks = 6;
     private const int ConnectAttemptLimit = 14;
-    private const double PanelCornerRadius = 14;
+    private const double PanelCornerRadius = 16;
     private const int BandRetryTicks = 8; // ~1.2 s of retries while Explorer relocates the taskbar
 
     private readonly AppCatalogService _catalog;

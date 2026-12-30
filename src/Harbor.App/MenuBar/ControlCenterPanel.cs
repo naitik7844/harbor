@@ -67,7 +67,7 @@ internal sealed class ControlCenterPanel : SystemPanel
         var card = new Border
         {
             Width = CardWidth,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(14),
             Padding = new Thickness(4),
             VerticalAlignment = VerticalAlignment.Top,
         };
@@ -280,7 +280,7 @@ internal sealed class ControlCenterPanel : SystemPanel
         {
             Width = CardWidth - 8,
             Height = RowHeight,
-            CornerRadius = new CornerRadius(9),
+            CornerRadius = new CornerRadius(11),
             Padding = new Thickness(6, 0, 6, 0),
             Background = Brushes.Transparent,
             Cursor = Cursors.Hand,
@@ -377,7 +377,7 @@ internal sealed class ControlCenterPanel : SystemPanel
         var card = new Border
         {
             Height = 44,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(14),
             Padding = new Thickness(10, 0, 12, 0),
             Margin = new Thickness(0, 10, 0, 0),
         };

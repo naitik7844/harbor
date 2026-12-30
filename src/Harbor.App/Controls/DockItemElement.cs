@@ -14,15 +14,33 @@ internal sealed class DockItemElement : FrameworkElement
     private Brush _dotActive = DefaultDotActive;
     private Brush _dotRunning = DefaultDotRunning;
     private bool _pressed;
+    private bool _dragging;
+    private Point _pressScreenPoint;
+    private Point _lastScreenPoint;
 
     public ImageSource? Icon { get; set; }
     public bool IsRunning { get; set; }
     public bool IsActive { get; set; }
 
+    /// <summary>
+    /// Number of open windows in this app's group. The Dock draws one indicator dot per window
+    /// (up to three) so an app with several windows is recognisable without hovering.
+    /// </summary>
+    public int WindowCount { get; set; } = 1;
+
     /// <summary>App name shown in the macOS-style tooltip bubble above the icon.</summary>
     public string Label { get; set; } = "";
 
     public event EventHandler? Clicked;
+
+    /// <summary>A press moved far enough to become a Dock drag; the point is in screen pixels.</summary>
+    public event Action<DockItemElement, Point>? DragStarted;
+
+    /// <summary>The pointer moved while dragging this icon; the point is in screen pixels.</summary>
+    public event Action<DockItemElement, Point>? DragMoved;
+
+    /// <summary>The drag ended (or was cancelled); the point is in screen pixels.</summary>
+    public event Action<DockItemElement, Point, bool>? DragCompleted;
 
     /// <summary>Running indicator colours follow the bar/Dock palette (dark ink on a light Dock).</summary>
     public void ApplyTheme(ThemePalette palette)
@@ -40,11 +58,12 @@ internal sealed class DockItemElement : FrameworkElement
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
     }
 
-    public void UpdateState(ImageSource? icon, bool running, bool active)
+    public void UpdateState(ImageSource? icon, bool running, bool active, int windowCount = 1)
     {
         Icon = icon;
         IsRunning = running;
         IsActive = active;
+        WindowCount = Math.Max(1, windowCount);
         InvalidateVisual();
     }
 
@@ -74,19 +93,27 @@ internal sealed class DockItemElement : FrameworkElement
         if (IsRunning)
         {
             var radius = 2.2;
+            var dots = Math.Clamp(WindowCount, 1, 3);
+            var spacing = dots > 1 ? 6.4 : 0.0;
             var center = new Point(ActualWidth / 2.0, ActualHeight - (dotZone / 2.0));
-            drawingContext.DrawEllipse(IsActive ? _dotActive : _dotRunning, null, center, radius, radius);
+            var brush = IsActive ? _dotActive : _dotRunning;
+            for (var i = 0; i < dots; i++)
+            {
+                var x = center.X + (i - ((dots - 1) / 2.0)) * spacing;
+                drawingContext.DrawEllipse(brush, null, new Point(x, center.Y), radius, radius);
+            }
         }
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (_pressed)
-        {
-            _pressed = false;
-            InvalidateVisual();
-        }
+        var wasDragging = _dragging;
+        var wasPressed = _pressed;
+        _dragging = false;
+        _pressed = false;
+        _lastScreenPoint = PointToScreen(e.GetPosition(this));
+        InvalidateVisual();
 
         // Capture keeps the release on the icon that received the press even while the dock is
         // re-arranging itself for magnification. Release outside the icon cancels the click.
@@ -95,8 +122,15 @@ internal sealed class DockItemElement : FrameworkElement
             ReleaseMouseCapture();
         }
 
+        if (wasDragging)
+        {
+            DragCompleted?.Invoke(this, _lastScreenPoint, false);
+            e.Handled = true;
+            return;
+        }
+
         var position = e.GetPosition(this);
-        if (new Rect(0, 0, ActualWidth, ActualHeight).Contains(position))
+        if (wasPressed && new Rect(0, 0, ActualWidth, ActualHeight).Contains(position))
         {
             Clicked?.Invoke(this, EventArgs.Empty);
         }
@@ -110,18 +144,72 @@ internal sealed class DockItemElement : FrameworkElement
         if (CaptureMouse())
         {
             _pressed = true;
+            _dragging = false;
+            _pressScreenPoint = PointToScreen(e.GetPosition(this));
+            _lastScreenPoint = _pressScreenPoint;
             InvalidateVisual();
             e.Handled = true;
         }
     }
 
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!_pressed && !_dragging)
+        {
+            return;
+        }
+
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            return;
+        }
+
+        var screenPoint = PointToScreen(e.GetPosition(this));
+        _lastScreenPoint = screenPoint;
+        if (!_dragging)
+        {
+            if (Math.Abs(screenPoint.X - _pressScreenPoint.X) < SystemParameters.MinimumHorizontalDragDistance
+                && Math.Abs(screenPoint.Y - _pressScreenPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
+            {
+                return;
+            }
+
+            _pressed = false;
+            _dragging = true;
+            InvalidateVisual();
+            DragStarted?.Invoke(this, screenPoint);
+        }
+        else
+        {
+            DragMoved?.Invoke(this, screenPoint);
+        }
+
+        e.Handled = true;
+    }
+
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
         base.OnLostMouseCapture(e);
-        if (_pressed)
+        var wasDragging = _dragging;
+        _pressed = false;
+        _dragging = false;
+        InvalidateVisual();
+        if (wasDragging)
         {
-            _pressed = false;
-            InvalidateVisual();
+            DragCompleted?.Invoke(this, _lastScreenPoint, true);
+        }
+    }
+
+    /// <summary>Cancels an in-progress drag without raising a completion event.</summary>
+    public void CancelDrag()
+    {
+        _pressed = false;
+        _dragging = false;
+        InvalidateVisual();
+        if (IsMouseCaptured)
+        {
+            ReleaseMouseCapture();
         }
     }
 
