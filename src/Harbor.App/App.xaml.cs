@@ -97,6 +97,7 @@ public partial class App : Application
         {
             // Crash recovery entry point: put the taskbar back from the saved backup without
             // starting the shell or taking the taskbar down again.
+            var recoveryAttempted = true;
             try
             {
                 if (!askedExistingToExit || TaskbarService.RecoveryPending())
@@ -109,7 +110,16 @@ public partial class App : Application
             }
             catch (Exception ex)
             {
+                recoveryAttempted = false;
                 Log.Warn("Could not restore the taskbar from the command line", ex);
+            }
+
+            var pending = TaskbarService.RecoveryPending() || AppearanceGuard.RecoveryPending();
+            if (pending || !recoveryAttempted)
+            {
+                Log.Warn("Taskbar recovery from the command line did not finish; run scripts\\restore-harbor.ps1 or check harbor.log.");
+                Shutdown(1);
+                return;
             }
 
             Shutdown();
@@ -754,24 +764,29 @@ public partial class App : Application
         }
 
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-        SessionEnding -= OnSessionEnding;
-        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
-        AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
         _desktopTidyTimer?.Stop();
         _dockRefreshTimer?.Stop();
         _listener?.Join(500);
+
+        // Restore Windows state before tearing down UI windows and before unhooking the
+        // last-chance handlers: if any cleanup step throws, the taskbar/appearance are already
+        // restored, and ProcessExit/UnhandledException can still retry if a restore failed.
+        TryRestoreTaskbar();
+        TryRestoreAppearance();
+
         _tray?.Dispose();
         _trafficLights?.Dispose();
         _launchpad?.Dispose();
         _bar?.Dispose();
-        _taskbar?.Restore();
-        TryRestoreAppearance();
         _taskbar?.Dispose();
         _theme?.Dispose();
         _dock?.Dispose();
         _tracker?.Stop();
         _activateEvent?.Dispose();
         _exitEvent?.Dispose();
+        SessionEnding -= OnSessionEnding;
+        AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
 
         if (_ownsMutex && _mutex is not null)
         {

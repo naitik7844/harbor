@@ -475,6 +475,12 @@ public sealed class DesktopIconService
             return null;
         }
 
+        if (File.Exists(_backupPath) && !ArchiveInvalidBackup())
+        {
+            Log.Warn("Could not archive the unreadable desktop icon backup; keeping the valid temporary file for recovery.");
+            return temp;
+        }
+
         try
         {
             File.Move(tempPath, _backupPath, overwrite: true);
@@ -529,23 +535,33 @@ public sealed class DesktopIconService
         AtomicFile.WriteAllText(_backupPath, JsonSerializer.Serialize(backup, JsonOptions));
     }
 
-    private void PreserveInvalidBackup()
+    private bool ArchiveInvalidBackup()
     {
         try
         {
-            if (File.Exists(_backupPath))
+            if (!File.Exists(_backupPath))
             {
-                var corruptPath = _backupPath + ".corrupt";
-                File.Move(_backupPath, corruptPath, overwrite: true);
-                Log.Warn($"Preserved an unreadable desktop icon backup as {Path.GetFileName(corruptPath)}.");
+                return true;
             }
+
+            var corruptPath = BackupArchive.CorruptPath(_backupPath, DateTimeOffset.UtcNow);
+            File.Move(_backupPath, corruptPath, overwrite: false);
+            Log.Warn($"Preserved an unreadable desktop icon backup as {Path.GetFileName(corruptPath)}.");
+            return true;
         }
         catch (Exception ex)
         {
             Log.Warn("Could not preserve the unreadable desktop icon backup", ex);
+            return false;
         }
+    }
 
-        TryDeleteFile(_backupPath + ".tmp");
+    private void PreserveInvalidBackup()
+    {
+        if (ArchiveInvalidBackup())
+        {
+            TryDeleteFile(_backupPath + ".tmp");
+        }
     }
 
     private static void TryDeleteFile(string path)

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using Harbor.Core;
 using Microsoft.Win32;
 
 namespace Harbor.App.Services;
@@ -62,9 +63,8 @@ public sealed class AppearanceGuard
                     HadSystem = currentSystem is int,
                     System = currentSystem is int system ? system : 0,
                 };
-                if (!wasPending)
+                if (!wasPending && PreserveInvalidBackup())
                 {
-                    PreserveInvalidBackup();
                     TryDeleteFile(_backupPath + ".tmp");
                 }
 
@@ -129,8 +129,10 @@ public sealed class AppearanceGuard
             {
                 if (File.Exists(_backupPath) || File.Exists(_backupPath + ".tmp"))
                 {
-                    PreserveInvalidBackup();
-                    TryDeleteFile(_backupPath + ".tmp");
+                    if (PreserveInvalidBackup())
+                    {
+                        TryDeleteFile(_backupPath + ".tmp");
+                    }
                 }
 
                 _backup = null;
@@ -169,6 +171,15 @@ public sealed class AppearanceGuard
     }
 
     public static bool RestorePendingDefault() => new AppearanceGuard().RestorePending();
+
+    public static bool RecoveryPending()
+    {
+        var path = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Harbor",
+            "appearance-backup.json");
+        return File.Exists(path) || File.Exists(path + ".tmp");
+    }
 
     private static bool RestoreValue(RegistryKey key, string name, bool had, int original, int? applied)
     {
@@ -241,6 +252,12 @@ public sealed class AppearanceGuard
             return null;
         }
 
+        if (File.Exists(_backupPath) && !PreserveInvalidBackup())
+        {
+            Log.Warn("Could not archive the unreadable appearance backup; keeping the valid temporary file for recovery.");
+            return temp;
+        }
+
         try
         {
             File.Move(tempPath, _backupPath, overwrite: true);
@@ -279,20 +296,24 @@ public sealed class AppearanceGuard
         }
     }
 
-    private void PreserveInvalidBackup()
+    private bool PreserveInvalidBackup()
     {
         try
         {
-            if (File.Exists(_backupPath))
+            if (!File.Exists(_backupPath))
             {
-                var corruptPath = _backupPath + ".corrupt";
-                File.Move(_backupPath, corruptPath, overwrite: true);
-                Log.Warn($"Preserved an unreadable appearance backup as {Path.GetFileName(corruptPath)}.");
+                return true;
             }
+
+            var corruptPath = BackupArchive.CorruptPath(_backupPath, DateTimeOffset.UtcNow);
+            File.Move(_backupPath, corruptPath, overwrite: false);
+            Log.Warn($"Preserved an unreadable appearance backup as {Path.GetFileName(corruptPath)}.");
+            return true;
         }
         catch (Exception ex)
         {
             Log.Warn("Could not preserve the unreadable appearance backup", ex);
+            return false;
         }
     }
 

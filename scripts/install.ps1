@@ -55,6 +55,9 @@ if (-not (Test-Path -LiteralPath $sourceExe)) {
 
 # A running copy locks its files and would be replaced by the new install; stop it cleanly first.
 Stop-HarborSafely
+if (Test-HarborRecoveryPending) {
+    throw "Harbor's Windows taskbar or appearance could not be fully restored. Run the Restore Harbor shortcut or scripts\restore-harbor.ps1, then try installing again."
+}
 
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 Copy-Item -LiteralPath $sourceExe -Destination $exePath -Force

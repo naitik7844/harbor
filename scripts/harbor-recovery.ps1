@@ -49,6 +49,12 @@ public static class HarborTaskbarRecovery
         return primary != IntPtr.Zero && !IsWindowVisible(primary);
     }
 
+    public static bool IsTaskbarVisible()
+    {
+        var primary = FindWindow("Shell_TrayWnd", null);
+        return primary != IntPtr.Zero && IsWindowVisible(primary);
+    }
+
     public static void Apply(bool autoHide)
     {
         var data = new APPBARDATA { cbSize = Marshal.SizeOf(typeof(APPBARDATA)), lParam = new IntPtr(autoHide ? 1 : 2) };
@@ -73,6 +79,70 @@ public static class HarborTaskbarRecovery
     }
 }
 "@
+}
+
+function Get-HarborCorruptArchivePath {
+    param([string]$Path)
+
+    $stamp = [DateTime]::UtcNow.ToString("yyyyMMdd'T'HHmmssfff'Z'", [System.Globalization.CultureInfo]::InvariantCulture)
+    $candidate = "$Path.corrupt-$stamp"
+    $suffix = 1
+    while (Test-Path -LiteralPath $candidate) {
+        $candidate = "$Path.corrupt-$stamp-$suffix"
+        $suffix++
+    }
+    return $candidate
+}
+
+function Preserve-HarborCorruptFile {
+    param([string]$Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return $true
+    }
+
+    $archive = Get-HarborCorruptArchivePath -Path $Path
+    try {
+        Move-Item -LiteralPath $Path -Destination $archive -ErrorAction Stop
+        Write-Warning "Preserved an unreadable backup as $(Split-Path -Leaf $archive)."
+        return $true
+    }
+    catch {
+        Write-Warning "Could not preserve unreadable backup $Path. $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Test-HarborTaskbarHidden {
+    try {
+        Ensure-HarborRecoveryType
+        return [HarborTaskbarRecovery]::IsTaskbarHidden()
+    }
+    catch {
+        Write-Warning "Could not check whether the Windows taskbar is hidden. $($_.Exception.Message)"
+        return $false
+    }
+}
+
+function Test-HarborTaskbarPendingFiles {
+    $backupPath = $script:HarborTaskbarBackupPath
+    return (Test-Path -LiteralPath $backupPath -PathType Leaf) -or
+        (Test-Path -LiteralPath ($backupPath + ".tmp") -PathType Leaf) -or
+        (Test-Path -LiteralPath $script:HarborTaskbarAppliedMarkerPath -PathType Leaf)
+}
+
+function Test-HarborRecoveryPending {
+    if (Test-HarborTaskbarPendingFiles) {
+        return $true
+    }
+
+    $appearancePath = $script:HarborAppearanceBackupPath
+    if ((Test-Path -LiteralPath $appearancePath -PathType Leaf) -or
+        (Test-Path -LiteralPath ($appearancePath + ".tmp") -PathType Leaf)) {
+        return $true
+    }
+
+    return (Test-HarborTaskbarHidden)
 }
 
 function Read-HarborTaskbarBackupFile {
@@ -147,7 +217,8 @@ function Restore-HarborTaskbarBackup {
     $hadMarker = Test-Path -LiteralPath $markerPath -PathType Leaf
 
     $backup = Read-HarborTaskbarBackupFile -Path $backupPath
-    if ($null -eq $backup -and $hadTemp) {
+    $mainUsable = $null -ne $backup
+    if (-not $mainUsable -and $hadTemp) {
         $backup = Read-HarborTaskbarBackupFile -Path $tempPath
     }
 
@@ -168,6 +239,16 @@ function Restore-HarborTaskbarBackup {
             }
 
             [HarborTaskbarRecovery]::Apply($backup.AutoHide)
+            if (-not [HarborTaskbarRecovery]::IsTaskbarVisible()) {
+                Write-Warning "The Windows taskbar window was not available to show; keeping Harbor's backup for a later recovery attempt."
+                return
+            }
+            if (-not $mainUsable -and $hadMain) {
+                if (-not (Preserve-HarborCorruptFile -Path $backupPath)) {
+                    Write-Warning "Could not archive the damaged taskbar backup; keeping the recovery files for a later retry."
+                    return
+                }
+            }
             Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $markerPath -Force -ErrorAction SilentlyContinue
@@ -184,14 +265,6 @@ function Restore-HarborTaskbarBackup {
         if (-not ($hadMain -or $hadTemp -or $hadMarker -or $taskbarHidden)) {
             return
         }
-
-        if ($hadMain) {
-            Move-Item -LiteralPath $backupPath -Destination ($backupPath + ".corrupt") -Force -ErrorAction SilentlyContinue
-        }
-        if ($hadTemp) {
-            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
-        }
-        Remove-Item -LiteralPath $markerPath -Force -ErrorAction SilentlyContinue
 
         $stuckKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3"
         if (Test-Path -LiteralPath $stuckKey) {
@@ -213,6 +286,20 @@ function Restore-HarborTaskbarBackup {
         }
 
         [HarborTaskbarRecovery]::Apply($false)
+        if (-not [HarborTaskbarRecovery]::IsTaskbarVisible()) {
+            Write-Warning "The Windows taskbar window was not available to show; keeping the recovery files for a later attempt."
+            return
+        }
+        if ($hadMain) {
+            if (-not (Preserve-HarborCorruptFile -Path $backupPath)) {
+                Write-Warning "Could not archive the damaged taskbar backup; keeping the recovery files for a later retry."
+                return
+            }
+        }
+        if ($hadTemp) {
+            Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $markerPath -Force -ErrorAction SilentlyContinue
         Write-Warning "Harbor's taskbar backup was missing or unreadable; restored a safe default taskbar (bottom edge, auto-hide off)."
     }
     catch {
@@ -230,6 +317,7 @@ function Restore-HarborAppearanceBackup {
     }
 
     $backup = $null
+    $backupFromMain = $false
     foreach ($candidate in @($backupPath, $tempPath)) {
         if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
             continue
@@ -264,6 +352,7 @@ function Restore-HarborAppearanceBackup {
             }
 
             $backup = $parsed
+            $backupFromMain = ($candidate -eq $backupPath)
             break
         }
         catch {
@@ -272,7 +361,10 @@ function Restore-HarborAppearanceBackup {
 
     if ($null -eq $backup) {
         if ($hadMain) {
-            Move-Item -LiteralPath $backupPath -Destination ($backupPath + ".corrupt") -Force -ErrorAction SilentlyContinue
+            if (-not (Preserve-HarborCorruptFile -Path $backupPath)) {
+                Write-Warning "Harbor's appearance backup was unreadable and could not be archived; keeping the recovery files."
+                return
+            }
         }
         if ($hadTemp) {
             Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
@@ -318,6 +410,12 @@ function Restore-HarborAppearanceBackup {
             Write-Host "Restored the Windows appearance from Harbor's backup."
         }
 
+        if (-not $backupFromMain -and $hadMain) {
+            if (-not (Preserve-HarborCorruptFile -Path $backupPath)) {
+                Write-Warning "Could not archive the damaged appearance backup; keeping the recovery files for a later retry."
+                return
+            }
+        }
         Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
     }
@@ -326,16 +424,15 @@ function Restore-HarborAppearanceBackup {
     }
 }
 
+function Get-HarborSessionProcesses {
+    $sessionId = (Get-Process -Id $PID).SessionId
+    return @(Get-Process -Name "Harbor" -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sessionId })
+}
+
 function Stop-HarborSafely {
-    $backupPath = $script:HarborTaskbarBackupPath
-    $markerPath = $script:HarborTaskbarAppliedMarkerPath
-    $running = @(Get-Process -Name "Harbor" -ErrorAction SilentlyContinue)
+    $running = @(Get-HarborSessionProcesses)
     if ($running.Count -eq 0) {
-        Ensure-HarborRecoveryType
-        $hasPendingState = (Test-Path -LiteralPath $backupPath -PathType Leaf) -or
-            (Test-Path -LiteralPath ($backupPath + ".tmp") -PathType Leaf) -or
-            (Test-Path -LiteralPath $markerPath -PathType Leaf)
-        if ($hasPendingState -or [HarborTaskbarRecovery]::IsTaskbarHidden()) {
+        if ((Test-HarborTaskbarPendingFiles) -or (Test-HarborTaskbarHidden)) {
             Restore-HarborTaskbarBackup
         }
 
@@ -362,20 +459,19 @@ function Stop-HarborSafely {
     $waitSeconds = if ($signalled) { 6 } else { 1.5 }
     $deadline = (Get-Date).AddSeconds($waitSeconds)
     while ((Get-Date) -lt $deadline) {
-        if (@(Get-Process -Name "Harbor" -ErrorAction SilentlyContinue).Count -eq 0) {
+        if (@(Get-HarborSessionProcesses).Count -eq 0) {
             break
         }
         Start-Sleep -Milliseconds 150
     }
 
-    $remaining = @(Get-Process -Name "Harbor" -ErrorAction SilentlyContinue)
+    $remaining = @(Get-HarborSessionProcesses)
     if ($remaining.Count -eq 0) {
         Write-Host "Harbor closed cleanly."
         # A successful clean exit removes its backups; restore anything still pending (for example
-        # if the in-app restore failed and kept the backup for a retry).
-        if ((Test-Path -LiteralPath $backupPath -PathType Leaf) -or
-            (Test-Path -LiteralPath ($backupPath + ".tmp") -PathType Leaf) -or
-            (Test-Path -LiteralPath $markerPath -PathType Leaf)) {
+        # if the in-app restore failed and kept the backup for a retry), and also catch the case
+        # where the taskbar window is still hidden even though the files were already removed.
+        if ((Test-HarborTaskbarPendingFiles) -or (Test-HarborTaskbarHidden)) {
             Restore-HarborTaskbarBackup
         }
 
@@ -386,6 +482,12 @@ function Stop-HarborSafely {
     Write-Host "Harbor did not exit in time; stopping it."
     $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 500
+    $stillRunning = @(Get-HarborSessionProcesses)
+    if ($stillRunning.Count -gt 0) {
+        Write-Warning "Harbor is still running; its Windows changes were not restored. Close Harbor and run recovery again."
+        return
+    }
+
     Restore-HarborTaskbarBackup
     Restore-HarborAppearanceBackup
 }

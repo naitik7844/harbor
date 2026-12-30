@@ -30,6 +30,9 @@ $recoveryShortcutPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Pro
 $settingsDir = Join-Path $env:APPDATA "Harbor"
 
 Stop-HarborSafely
+if (Test-HarborRecoveryPending) {
+    throw "Harbor's Windows taskbar or appearance could not be fully restored. Uninstall stopped so the recovery shortcut, scripts and backups remain available; run Restore Harbor or Harbor.exe --restore-taskbar and try again."
+}
 
 if (Test-Path -LiteralPath $runKey) {
     $value = (Get-ItemProperty -Path $runKey -Name "Harbor" -ErrorAction SilentlyContinue).Harbor

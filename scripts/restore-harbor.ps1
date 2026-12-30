@@ -16,3 +16,8 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "harbor-recovery.ps1")
 
 Stop-HarborSafely
+if (Test-HarborRecoveryPending) {
+    Write-Warning "Harbor recovery did not finish. Run this script again or use Harbor.exe --restore-taskbar."
+    exit 1
+}
+exit 0
