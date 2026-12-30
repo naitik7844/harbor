@@ -53,7 +53,10 @@ public sealed class DesktopIconService
         {
             try
             {
-                return File.Exists(_backupPath);
+                lock (_gate)
+                {
+                    return LoadBackup() is not null;
+                }
             }
             catch (Exception)
             {
@@ -431,9 +434,18 @@ public sealed class DesktopIconService
 
     private bool EnsureBackup(IReadOnlyList<DesktopItem> items)
     {
-        if (File.Exists(_backupPath))
+        var existing = LoadBackup();
+        if (existing is not null)
         {
             return false;
+        }
+
+        if (File.Exists(_backupPath) || File.Exists(_backupPath + ".tmp"))
+        {
+            // Never overwrite a corrupt backup with positions Harbor may already have arranged:
+            // keep the damaged file for inspection and leave the desktop untouched.
+            PreserveInvalidBackup();
+            throw new InvalidOperationException("the existing desktop icon backup is unreadable, so the icons were left untouched");
         }
 
         var backup = new IconBackup
@@ -449,29 +461,106 @@ public sealed class DesktopIconService
 
     private IconBackup? LoadBackup()
     {
+        var main = TryLoadBackup(_backupPath);
+        if (main is not null)
+        {
+            TryDeleteFile(_backupPath + ".tmp");
+            return main;
+        }
+
+        var tempPath = _backupPath + ".tmp";
+        var temp = TryLoadBackup(tempPath);
+        if (temp is null)
+        {
+            return null;
+        }
+
         try
         {
-            if (!File.Exists(_backupPath))
+            File.Move(tempPath, _backupPath, overwrite: true);
+            Log.Info("Recovered the desktop icon backup from its temporary file.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not promote the recovered desktop icon backup", ex);
+        }
+
+        return temp;
+    }
+
+    private static IconBackup? TryLoadBackup(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
             {
                 return null;
             }
 
-            return JsonSerializer.Deserialize<IconBackup>(File.ReadAllText(_backupPath), JsonOptions);
+            var backup = JsonSerializer.Deserialize<IconBackup>(File.ReadAllText(path), JsonOptions);
+            if (backup?.Items is null || backup.Items.Count == 0)
+            {
+                return null;
+            }
+
+            foreach (var entry in backup.Items)
+            {
+                if (entry is null
+                    || (string.IsNullOrEmpty(entry.Id) && string.IsNullOrEmpty(entry.Name))
+                    || entry.X < -100000 || entry.X > 100000
+                    || entry.Y < -100000 || entry.Y > 100000)
+                {
+                    return null;
+                }
+            }
+
+            return backup;
         }
         catch (Exception ex)
         {
-            Log.Warn("Could not read the desktop icon backup", ex);
+            Log.Warn($"Could not read the desktop icon backup {Path.GetFileName(path)}", ex);
             return null;
         }
     }
 
     private void SaveBackup(IconBackup backup)
     {
-        // Atomic swap so a crash while saving cannot leave a truncated icon-layout backup.
-        Directory.CreateDirectory(Path.GetDirectoryName(_backupPath)!);
-        var tempPath = _backupPath + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(backup, JsonOptions));
-        File.Move(tempPath, _backupPath, overwrite: true);
+        // Flushed atomic swap so a crash while saving cannot leave a truncated icon-layout backup.
+        AtomicFile.WriteAllText(_backupPath, JsonSerializer.Serialize(backup, JsonOptions));
+    }
+
+    private void PreserveInvalidBackup()
+    {
+        try
+        {
+            if (File.Exists(_backupPath))
+            {
+                var corruptPath = _backupPath + ".corrupt";
+                File.Move(_backupPath, corruptPath, overwrite: true);
+                Log.Warn($"Preserved an unreadable desktop icon backup as {Path.GetFileName(corruptPath)}.");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not preserve the unreadable desktop icon backup", ex);
+        }
+
+        TryDeleteFile(_backupPath + ".tmp");
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not remove {Path.GetFileName(path)}", ex);
+        }
     }
 
     private static void FreeItems(List<DesktopItem>? items)

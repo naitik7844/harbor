@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Harbor.App.Interop;
+using Harbor.Core;
 using Microsoft.Win32;
 
 namespace Harbor.App.Services;
@@ -28,16 +29,14 @@ public sealed class TaskbarService : IDisposable
     private const string LocationValue = "TaskbarLocation";
     private const string SettingsValue = "Settings";
 
-    // Windows 11 26H2 "TaskbarLocation": 0 = left, 1 = top, 2 = right, 3 = bottom.
-    private const int BottomLocation = 3;
-
-    // StuckRects3 Settings layout (classic shell): [8] 2 = always on top, 3 = auto-hide;
-    // [12] edge 0 = left, 1 = top, 2 = right, 3 = bottom.
-    private const int AutoHideIndex = 8;
-    private const int EdgeIndex = 12;
-    private const byte AutoHideOn = 3;
-    private const byte AutoHideOff = 2;
-    private const byte BottomEdge = 3;
+    private const int BottomLocation = TaskbarBackup.BottomLocation;
+    private const int AutoHideIndex = TaskbarBackup.AutoHideIndex;
+    private const int EdgeIndex = TaskbarBackup.EdgeIndex;
+    private const byte AutoHideOn = TaskbarBackup.AutoHideOn;
+    private const byte AutoHideOff = TaskbarBackup.AutoHideOff;
+    private const byte BottomEdge = TaskbarBackup.BottomEdge;
+    private const int WatchdogIntervalMs = 800;
+    private const int WatchdogRediscoverTicks = 10;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -46,18 +45,54 @@ public sealed class TaskbarService : IDisposable
     };
 
     private readonly string _backupPath;
+    private readonly string _markerPath;
     private readonly object _gate = new();
+    private readonly List<nint> _taskbarWindows = new();
     private TaskbarBackup? _backup;
     private Timer? _watchdog;
+    private int _watchdogTicks;
     private volatile bool _applied;
     private volatile bool _disposed;
 
     public TaskbarService(string? directory = null)
     {
-        var folder = directory ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Harbor");
-        _backupPath = Path.Combine(folder, "taskbar-backup.json");
+        _backupPath = directory is null
+            ? DefaultBackupPath()
+            : Path.Combine(directory, "taskbar-backup.json");
+        _markerPath = Path.Combine(Path.GetDirectoryName(_backupPath)!, "taskbar-applied.marker");
+    }
+
+    private static string DefaultBackupPath() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "Harbor",
+        "taskbar-backup.json");
+
+    private static string DefaultMarkerPath() => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "Harbor",
+        "taskbar-applied.marker");
+
+    /// <summary>
+    /// Cheap check used by "Harbor.exe --restore-taskbar" when it first asked a running instance
+    /// to quit: only run emergency recovery if a backup is pending or the taskbar is still hidden.
+    /// </summary>
+    public static bool RecoveryPending()
+    {
+        try
+        {
+            var path = DefaultBackupPath();
+            if (File.Exists(path) || File.Exists(path + ".tmp") || File.Exists(DefaultMarkerPath()))
+            {
+                return true;
+            }
+
+            var tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
+            return tray != nint.Zero && !NativeMethods.IsWindowVisible(tray);
+        }
+        catch (Exception)
+        {
+            return true;
+        }
     }
 
     /// <summary>True while Harbor keeps the taskbar hidden.</summary>
@@ -74,8 +109,35 @@ public sealed class TaskbarService : IDisposable
         {
             lock (_gate)
             {
-                _backup ??= LoadBackup() ?? CaptureBackup();
-                SaveBackup(_backup);
+                if (_backup is null)
+                {
+                    _backup = LoadBackup();
+                    if (_backup is null)
+                    {
+                        var currentLocation = ReadLocation();
+                        var settings = ReadStuckRects();
+                        if (TaskbarBackup.IsHarborAppliedState(currentLocation, settings))
+                        {
+                            // The backup was lost, but the registry still carries Harbor's own
+                            // layout. Never save that as the user's original configuration.
+                            Log.Warn("Taskbar backup is missing or unreadable while the taskbar still has Harbor's settings; using a safe default restore target.");
+                            _backup = TaskbarBackup.CreateSafeDefault(currentLocation, settings);
+                        }
+                        else
+                        {
+                            _backup = TaskbarBackup.Capture(currentLocation, settings);
+                        }
+
+                        PreserveInvalidBackup();
+                        TryDeleteFile(_backupPath + ".tmp");
+                        SaveBackup(_backup);
+                    }
+                }
+
+                // Independent evidence that Harbor owns the current taskbar modification. If the
+                // backup file is later lost or damaged while Harbor is running, recovery can still
+                // tell that the taskbar needs resetting even if Explorer made it visible again.
+                WriteAppliedMarker();
             }
 
             if (ReadLocation() is int location && location != BottomLocation)
@@ -92,8 +154,8 @@ public sealed class TaskbarService : IDisposable
             lock (_gate)
             {
                 _applied = true;
-                HideTaskbarWindows();
-                _watchdog ??= new Timer(_ => OnWatchdog(), null, 800, 800);
+                HideTaskbarWindowsLocked(forceRefresh: true);
+                _watchdog ??= new Timer(static state => ((TaskbarService)state!).OnWatchdog(), this, WatchdogIntervalMs, WatchdogIntervalMs);
             }
 
             Log.Info("Native taskbar hidden at the bottom edge.");
@@ -107,7 +169,17 @@ public sealed class TaskbarService : IDisposable
     }
 
     /// <summary>Show the taskbar again and put it back exactly as it was before Harbor hid it.</summary>
-    public void Restore()
+    public void Restore() => RestoreCore(force: false);
+
+    /// <summary>
+    /// Crash-recovery entry point. Restores the saved backup when available; if the backup is
+    /// missing or unreadable while the taskbar window is hidden (or a damaged backup file is
+    /// present), it still shows the taskbar and resets it to a safe default (bottom, auto-hide
+    /// off) instead of doing nothing. A healthy, visible taskbar with no backup is left alone.
+    /// </summary>
+    public bool EmergencyRestore() => RestoreCore(force: true);
+
+    private bool RestoreCore(bool force)
     {
         // Hold the watchdog lock for the whole restore so an in-flight tick can never hide the
         // taskbar again after it is shown below, and so concurrent callers (exit, session end,
@@ -115,49 +187,87 @@ public sealed class TaskbarService : IDisposable
         lock (_gate)
         {
             var backup = _backup ?? LoadBackup();
-            if (backup is null && !_applied)
+            var wasApplied = _applied;
+            if (backup is null && !wasApplied && !force && !File.Exists(_markerPath))
             {
-                return;
+                return true;
             }
 
             try
             {
+                var needsFallback = wasApplied || (force && NeedsFallbackRecovery());
                 _applied = false;
                 _watchdog?.Dispose();
                 _watchdog = null;
+                _taskbarWindows.Clear();
+                _watchdogTicks = 0;
 
+                if (backup is not null)
+                {
+                    using (var advanced = Registry.CurrentUser.OpenSubKey(AdvancedKey, writable: true))
+                    {
+                        if (advanced is not null)
+                        {
+                            if (backup.HadLocation)
+                            {
+                                advanced.SetValue(LocationValue, backup.Location, RegistryValueKind.DWord);
+                            }
+                            else
+                            {
+                                advanced.DeleteValue(LocationValue, throwOnMissingValue: false);
+                            }
+                        }
+                    }
+
+                    if (!RestoreStuckRects(backup))
+                    {
+                        WriteStuckRects(autoHide: backup.AutoHide, edge: backup.Edge);
+                    }
+
+                    AppBarNative.SetTaskbarState(backup.AutoHide ? AppBarNative.ABS_AUTOHIDE : AppBarNative.ABS_ALWAYSONTOP);
+                    ShowTaskbarWindowsLocked(forceRefresh: true);
+                    _backup = null;
+                    TryDeleteFile(_backupPath);
+                    TryDeleteFile(_backupPath + ".tmp");
+                    TryDeleteFile(_markerPath);
+                    Log.Info(backup.Fallback
+                        ? "Native taskbar restored to a safe default (the original taskbar setup could not be recovered)."
+                        : "Native taskbar restored to its original position.");
+                    return true;
+                }
+
+                if (!needsFallback)
+                {
+                    _backup = null;
+                    Log.Info("No taskbar recovery was needed.");
+                    return true;
+                }
+
+                // No usable backup, but Harbor had applied its changes or recovery was explicitly
+                // requested (for example "Harbor.exe --restore-taskbar" after a crash).
+                PreserveInvalidBackup();
+                TryDeleteFile(_backupPath + ".tmp");
+                TryDeleteFile(_markerPath);
                 using (var advanced = Registry.CurrentUser.OpenSubKey(AdvancedKey, writable: true))
                 {
-                    if (advanced is not null)
+                    if (advanced is not null && ReadLocation() is not null)
                     {
-                        if (backup?.HadLocation == true)
-                        {
-                            advanced.SetValue(LocationValue, backup.Location, RegistryValueKind.DWord);
-                        }
-                        else if (backup is not null)
-                        {
-                            advanced.DeleteValue(LocationValue, throwOnMissingValue: false);
-                        }
+                        advanced.SetValue(LocationValue, BottomLocation, RegistryValueKind.DWord);
                     }
                 }
 
-                var restored = backup is not null && RestoreStuckRects(backup);
-                if (!restored)
-                {
-                    WriteStuckRects(autoHide: backup?.AutoHide ?? false, edge: backup?.Edge ?? 1);
-                }
-
-                var autoHide = backup?.AutoHide ?? false;
-                AppBarNative.SetTaskbarState(autoHide ? AppBarNative.ABS_AUTOHIDE : AppBarNative.ABS_ALWAYSONTOP);
-                ShowTaskbarWindows();
+                WriteStuckRects(autoHide: false, edge: BottomEdge);
+                AppBarNative.SetTaskbarState(AppBarNative.ABS_ALWAYSONTOP);
+                ShowTaskbarWindowsLocked(forceRefresh: true);
                 _backup = null;
-                TryDeleteBackup();
-                Log.Info("Native taskbar restored to its original position.");
+                Log.Warn("Taskbar backup was missing or unreadable; restored a safe default taskbar (bottom edge, auto-hide off).");
+                return true;
             }
             catch (Exception ex)
             {
                 // Keep the backup both in memory and on disk so a later recovery attempt can retry.
                 Log.Warn("Could not restore the Windows taskbar", ex);
+                return false;
             }
         }
     }
@@ -195,7 +305,7 @@ public sealed class TaskbarService : IDisposable
 
             try
             {
-                HideTaskbarWindows();
+                HideTaskbarWindowsLocked(forceRefresh: false);
             }
             catch (Exception)
             {
@@ -204,9 +314,67 @@ public sealed class TaskbarService : IDisposable
         }
     }
 
-    private static void HideTaskbarWindows()
+    /// <summary>
+    /// Refresh the cached taskbar window handles. Normal watchdog ticks validate the cached
+    /// handles (typically one IsWindow call) instead of enumerating every top-level window; the
+    /// full enumeration runs after an Explorer restart, when a cached handle is destroyed, and
+    /// periodically to pick up newly created secondary taskbars.
+    /// </summary>
+    private void RefreshTaskbarWindows(bool forceRefresh)
     {
-        foreach (var hwnd in FindTaskbarWindows())
+        if (!forceRefresh)
+        {
+            _watchdogTicks++;
+            if (_watchdogTicks < WatchdogRediscoverTicks && CachedWindowsAreAlive())
+            {
+                return;
+            }
+        }
+
+        _watchdogTicks = 0;
+        _taskbarWindows.Clear();
+        var primary = NativeMethods.FindWindow("Shell_TrayWnd", null);
+        if (primary != nint.Zero)
+        {
+            _taskbarWindows.Add(primary);
+        }
+
+        NativeMethods.EnumWindows((hwnd, _) =>
+        {
+            var className = new StringBuilder(64);
+            NativeMethods.GetClassName(hwnd, className, className.Capacity);
+            if (className.ToString().Equals("Shell_SecondaryTrayWnd", StringComparison.Ordinal)
+                && !_taskbarWindows.Contains(hwnd))
+            {
+                _taskbarWindows.Add(hwnd);
+            }
+
+            return true;
+        }, nint.Zero);
+    }
+
+    private bool CachedWindowsAreAlive()
+    {
+        if (_taskbarWindows.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var hwnd in _taskbarWindows)
+        {
+            if (!NativeMethods.IsWindow(hwnd))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void HideTaskbarWindowsLocked(bool forceRefresh)
+    {
+        RefreshTaskbarWindows(forceRefresh);
+        foreach (var hwnd in _taskbarWindows)
         {
             if (NativeMethods.IsWindowVisible(hwnd))
             {
@@ -215,9 +383,10 @@ public sealed class TaskbarService : IDisposable
         }
     }
 
-    private static void ShowTaskbarWindows()
+    private void ShowTaskbarWindowsLocked(bool forceRefresh)
     {
-        foreach (var hwnd in FindTaskbarWindows())
+        RefreshTaskbarWindows(forceRefresh);
+        foreach (var hwnd in _taskbarWindows)
         {
             if (!NativeMethods.IsWindowVisible(hwnd))
             {
@@ -226,43 +395,44 @@ public sealed class TaskbarService : IDisposable
         }
     }
 
-    private static List<nint> FindTaskbarWindows()
+    private bool NeedsFallbackRecovery()
     {
-        var handles = new List<nint>();
-        NativeMethods.EnumWindows((hwnd, _) =>
+        RefreshTaskbarWindows(forceRefresh: true);
+        foreach (var hwnd in _taskbarWindows)
         {
-            var className = new StringBuilder(64);
-            NativeMethods.GetClassName(hwnd, className, className.Capacity);
-            var name = className.ToString();
-            if (name.Equals("Shell_TrayWnd", StringComparison.Ordinal)
-                || name.Equals("Shell_SecondaryTrayWnd", StringComparison.Ordinal))
+            if (!NativeMethods.IsWindowVisible(hwnd))
             {
-                handles.Add(hwnd);
+                return true;
             }
+        }
 
-            return true;
-        }, nint.Zero);
-        return handles;
+        // A damaged/partial backup or Harbor's applied-state marker is evidence Harbor was
+        // managing the taskbar. Registry values alone are not: a user who prefers a bottom
+        // auto-hide taskbar without Harbor looks the same, so a healthy visible taskbar is never
+        // reset on that basis.
+        return File.Exists(_backupPath)
+            || File.Exists(_backupPath + ".tmp")
+            || File.Exists(_markerPath);
+    }
+
+    private void WriteAppliedMarker()
+    {
+        try
+        {
+            File.WriteAllText(_markerPath, DateTimeOffset.Now.ToString("O"));
+        }
+        catch (Exception ex)
+        {
+            // The backup file still protects recovery; the marker is a secondary clue for the
+            // case where that file is later deleted while Harbor is running.
+            Log.Warn("Could not write the taskbar applied marker", ex);
+        }
     }
 
     private static int? ReadLocation()
     {
         using var advanced = Registry.CurrentUser.OpenSubKey(AdvancedKey);
         return advanced?.GetValue(LocationValue) is int value ? value : null;
-    }
-
-    private TaskbarBackup CaptureBackup()
-    {
-        var settings = ReadStuckRects();
-        int? location = ReadLocation();
-        return new TaskbarBackup
-        {
-            HadLocation = location.HasValue,
-            Location = location ?? 0,
-            StuckRects = settings is not null ? Convert.ToBase64String(settings) : null,
-            AutoHide = settings is { Length: > AutoHideIndex } && settings[AutoHideIndex] == AutoHideOn,
-            Edge = settings is { Length: > EdgeIndex } ? settings[EdgeIndex] : BottomEdge,
-        };
     }
 
     private static byte[]? ReadStuckRects()
@@ -311,17 +481,55 @@ public sealed class TaskbarService : IDisposable
 
     private TaskbarBackup? LoadBackup()
     {
+        var main = TryLoadBackup(_backupPath);
+        if (main is not null)
+        {
+            // A leftover temp file is stale once the main backup is valid.
+            TryDeleteFile(_backupPath + ".tmp");
+            return main;
+        }
+
+        var tempPath = _backupPath + ".tmp";
+        var temp = TryLoadBackup(tempPath);
+        if (temp is null)
+        {
+            return null;
+        }
+
+        // Crash between writing the temp file and the atomic move: recover it as the real backup.
         try
         {
-            if (!File.Exists(_backupPath))
+            File.Move(tempPath, _backupPath, overwrite: true);
+            Log.Info("Recovered the taskbar backup from its temporary file.");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Could not promote the recovered taskbar backup", ex);
+        }
+
+        return temp;
+    }
+
+    private static TaskbarBackup? TryLoadBackup(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
             {
                 return null;
             }
 
-            var backup = JsonSerializer.Deserialize<TaskbarBackup>(File.ReadAllText(_backupPath), JsonOptions);
-            if (backup is null || !IsValidBackup(backup))
+            var json = File.ReadAllText(path);
+            if (!TaskbarBackup.HasRequiredJsonFields(json))
             {
-                Log.Warn("Ignoring an unreadable taskbar backup");
+                Log.Warn($"Ignoring a partial or malformed taskbar backup: {Path.GetFileName(path)}");
+                return null;
+            }
+
+            var backup = JsonSerializer.Deserialize<TaskbarBackup>(json, JsonOptions);
+            if (backup is null || !backup.IsValid())
+            {
+                Log.Warn($"Ignoring an unreadable taskbar backup: {Path.GetFileName(path)}");
                 return null;
             }
 
@@ -329,71 +537,48 @@ public sealed class TaskbarService : IDisposable
         }
         catch (Exception ex)
         {
-            Log.Warn("Could not read the taskbar backup", ex);
+            Log.Warn($"Could not read the taskbar backup {Path.GetFileName(path)}", ex);
             return null;
         }
     }
 
-    private static bool IsValidBackup(TaskbarBackup backup)
-    {
-        if (backup.Location is < 0 or > BottomLocation || backup.Edge > BottomEdge)
-        {
-            return false;
-        }
-
-        if (backup.StuckRects is null)
-        {
-            return true;
-        }
-
-        if (backup.StuckRects.Length == 0)
-        {
-            return false;
-        }
-
-        try
-        {
-            return Convert.FromBase64String(backup.StuckRects).Length > EdgeIndex;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
-    }
-
-    private void SaveBackup(TaskbarBackup backup)
-    {
-        // Write to a sibling temp file and swap it in atomically so a crash or power loss cannot
-        // leave a truncated backup: without the original backup the user's taskbar setup would
-        // not be recoverable.
-        var folder = Path.GetDirectoryName(_backupPath)!;
-        Directory.CreateDirectory(folder);
-        var tempPath = _backupPath + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(backup, JsonOptions));
-        File.Move(tempPath, _backupPath, overwrite: true);
-    }
-
-    private void TryDeleteBackup()
+    private void PreserveInvalidBackup()
     {
         try
         {
             if (File.Exists(_backupPath))
             {
-                File.Delete(_backupPath);
+                var corruptPath = _backupPath + ".corrupt";
+                File.Move(_backupPath, corruptPath, overwrite: true);
+                Log.Warn($"Preserved an unreadable taskbar backup as {Path.GetFileName(corruptPath)}.");
             }
         }
         catch (Exception ex)
         {
-            Log.Warn("Could not remove the taskbar backup", ex);
+            Log.Warn("Could not preserve the unreadable taskbar backup", ex);
         }
     }
 
-    private sealed class TaskbarBackup
+    private void SaveBackup(TaskbarBackup backup)
     {
-        public bool HadLocation { get; set; }
-        public int Location { get; set; }
-        public string? StuckRects { get; set; }
-        public bool AutoHide { get; set; }
-        public byte Edge { get; set; }
+        // Write to a flushed sibling temp file and swap it in atomically so a crash or power loss
+        // cannot leave a truncated backup: without the original backup the user's taskbar setup
+        // would not be recoverable.
+        AtomicFile.WriteAllText(_backupPath, JsonSerializer.Serialize(backup, JsonOptions));
+    }
+
+    private void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not remove {Path.GetFileName(path)}", ex);
+        }
     }
 }

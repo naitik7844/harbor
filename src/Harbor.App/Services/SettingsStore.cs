@@ -54,9 +54,7 @@ public sealed class SettingsStore
         Directory.CreateDirectory(DirectoryPath);
         // Atomic swap so a crash mid-write cannot corrupt settings.json (a malformed file would
         // fall back to defaults, silently turning startup and desktop-mode options back on).
-        var tempPath = FilePath + ".tmp";
-        File.WriteAllText(tempPath, SettingsJson.Serialize(Settings), new UTF8Encoding(false));
-        File.Move(tempPath, FilePath, overwrite: true);
+        AtomicFile.WriteAllText(FilePath, SettingsJson.Serialize(Settings));
     }
 
     private HarborSettings Load()

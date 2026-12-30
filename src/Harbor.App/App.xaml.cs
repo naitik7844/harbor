@@ -46,21 +46,51 @@ public partial class App : Application
 
         _mutex = new Mutex(initiallyOwned: true, name: @"Local\Harbor.Shell", createdNew: out var createdNew);
         _ownsMutex = createdNew;
+        var askedExistingToExit = false;
         if (!createdNew)
         {
-            // Scripts ask the running instance to exit through a dedicated event so it can restore
-            // the taskbar in an orderly way. A normal second launch opens Launchpad instead.
             if (exitOnly)
             {
+                // Scripts ask the running instance to exit through a dedicated event so it can
+                // restore the taskbar in an orderly way.
                 SignalExistingInstance(ExitEventName, attempts: 10);
-            }
-            else if (!restoreOnly)
-            {
-                SignalExistingInstance(ActivateEventName);
+                Shutdown();
+                return;
             }
 
-            Shutdown();
-            return;
+            if (restoreOnly)
+            {
+                // Ask a running instance to exit cleanly (it restores its own state), then wait for
+                // it to release the single-instance mutex. If it is hung, the install/uninstall
+                // scripts can still stop it and restore the backup directly.
+                SignalExistingInstance(ExitEventName, attempts: 10);
+                askedExistingToExit = true;
+                var acquired = false;
+                try
+                {
+                    acquired = _mutex.WaitOne(TimeSpan.FromSeconds(6));
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                if (!acquired)
+                {
+                    Log.Warn("Harbor is still running and did not exit in time; stop it with scripts\\install.ps1 or scripts\\uninstall.ps1 and run --restore-taskbar again.");
+                    Shutdown(2);
+                    return;
+                }
+
+                _ownsMutex = true;
+            }
+            else
+            {
+                // A normal second launch opens Launchpad instead.
+                SignalExistingInstance(ActivateEventName);
+                Shutdown();
+                return;
+            }
         }
 
         if (restoreOnly)
@@ -69,8 +99,13 @@ public partial class App : Application
             // starting the shell or taking the taskbar down again.
             try
             {
-                using var recovery = new TaskbarService();
-                recovery.Restore();
+                if (!askedExistingToExit || TaskbarService.RecoveryPending())
+                {
+                    using var recovery = new TaskbarService();
+                    recovery.EmergencyRestore();
+                }
+
+                AppearanceGuard.RestorePendingDefault();
             }
             catch (Exception ex)
             {
@@ -130,6 +165,7 @@ public partial class App : Application
             // Must happen before the bar is shown so the work area is settled from the first frame.
             _taskbar = new TaskbarService();
             AppDomain.CurrentDomain.ProcessExit += OnProcessExit;
+            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             SessionEnding += OnSessionEnding;
             if (_settingsStore.Settings.Taskbar.AutoHideNative)
             {
@@ -661,9 +697,10 @@ public partial class App : Application
 
     private void OnSessionEnding(object? sender, SessionEndingCancelEventArgs e)
     {
-        // Windows is signing out or shutting down: put the user's taskbar setup back before the
-        // process goes away, even if the normal WPF exit path is cut short.
+        // Windows is signing out or shutting down: put the user's taskbar and appearance setup
+        // back before the process goes away, even if the normal WPF exit path is cut short.
         TryRestoreTaskbar();
+        TryRestoreAppearance();
     }
 
     private void OnProcessExit(object? sender, EventArgs e)
@@ -671,6 +708,14 @@ public partial class App : Application
         // Last-chance recovery for an unhandled exception or Environment.Exit: runs after OnExit
         // too, where Restore is a no-op because the watchdog is stopped and the backup removed.
         TryRestoreTaskbar();
+        TryRestoreAppearance();
+    }
+
+    private void OnUnhandledException(object? sender, UnhandledExceptionEventArgs e)
+    {
+        // A crashing process may or may not run ProcessExit; try both restores immediately.
+        TryRestoreTaskbar();
+        TryRestoreAppearance();
     }
 
     private void TryRestoreTaskbar()
@@ -678,6 +723,18 @@ public partial class App : Application
         try
         {
             _taskbar?.Restore();
+        }
+        catch (Exception)
+        {
+            // Recovery during teardown must never throw.
+        }
+    }
+
+    private void TryRestoreAppearance()
+    {
+        try
+        {
+            _theme?.RestoreOriginalAppearance();
         }
         catch (Exception)
         {
@@ -699,6 +756,7 @@ public partial class App : Application
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SessionEnding -= OnSessionEnding;
         AppDomain.CurrentDomain.ProcessExit -= OnProcessExit;
+        AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
         _desktopTidyTimer?.Stop();
         _dockRefreshTimer?.Stop();
         _listener?.Join(500);
@@ -707,6 +765,7 @@ public partial class App : Application
         _launchpad?.Dispose();
         _bar?.Dispose();
         _taskbar?.Restore();
+        TryRestoreAppearance();
         _taskbar?.Dispose();
         _theme?.Dispose();
         _dock?.Dispose();

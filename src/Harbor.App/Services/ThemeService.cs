@@ -73,10 +73,14 @@ public sealed class ThemeService : IDisposable
         new("pack://application:,,,/Assets/Fonts/#Inter, Segoe UI Variable Text, Segoe UI");
 
     private readonly HwndSource _source;
+    private readonly AppearanceGuard _appearance = new();
     private bool _disposed;
 
     public ThemeService()
     {
+        // If a previous run was interrupted after Harbor changed the Windows appearance, put the
+        // original values back before loading the palette so Harbor starts in the user's theme.
+        _appearance.RestorePending();
         Palette = Load();
         // A hidden top-level window (not HWND_MESSAGE) so it receives broadcast theme changes.
         var parameters = new HwndSourceParameters("HarborThemeWatcher")
@@ -102,30 +106,31 @@ public sealed class ThemeService : IDisposable
     public bool ToggleAppearance()
     {
         var light = Palette.Theme == AppTheme.Dark;
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                writable: true);
-            if (key is null)
-            {
-                return false;
-            }
-
-            key.SetValue("AppsUseLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
-            key.SetValue("SystemUsesLightTheme", light ? 1 : 0, RegistryValueKind.DWord);
-        }
-        catch (Exception)
+        if (!_appearance.Toggle(light))
         {
             return false;
         }
 
-        SendMessageTimeout((nint)HwndBroadcast, WmSettingChange, nint.Zero, "ImmersiveColorSet", SmtoAbortIfHung, 1000, out _);
+        BroadcastThemeChanged();
 
         // The broadcast reaches our watcher too, but reload here as well so the palette is current
         // even if the message was filtered or arrived before the registry write settled.
         Reload();
         return true;
+    }
+
+    /// <summary>Put back the appearance values saved before Harbor's first appearance toggle.</summary>
+    public void RestoreOriginalAppearance() => _appearance.RestorePending();
+
+    internal static void BroadcastThemeChanged()
+    {
+        try
+        {
+            SendMessageTimeout((nint)HwndBroadcast, WmSettingChange, nint.Zero, "ImmersiveColorSet", SmtoAbortIfHung, 1000, out _);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     public void Dispose()
