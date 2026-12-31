@@ -148,6 +148,11 @@ public sealed class IconService
 
     private static BitmapSource? Load(string path, int index)
     {
+        if (ShellAppsNative.IsShellAppsPath(path))
+        {
+            return ShellAppsNative.LoadImage(path);
+        }
+
         var isFile = File.Exists(path);
         var isDirectory = !isFile && Directory.Exists(path);
         if (!isFile && !isDirectory)

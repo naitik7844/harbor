@@ -87,9 +87,17 @@ internal static class ShellLauncher
 
         try
         {
+            var expanded = Environment.ExpandEnvironmentVariables(target.Trim().Trim('"'));
+            if (expanded.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+            {
+                // Packaged Store/MSIX apps are launched through AppsFolder by their AUMID.
+                expanded = WindowsTool("explorer.exe");
+                arguments = target.Trim();
+            }
+
             var info = new ProcessStartInfo
             {
-                FileName = Environment.ExpandEnvironmentVariables(target.Trim().Trim('"')),
+                FileName = expanded,
                 Arguments = arguments ?? "",
                 UseShellExecute = true,
             };

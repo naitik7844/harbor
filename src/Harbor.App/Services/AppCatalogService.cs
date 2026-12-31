@@ -4,25 +4,120 @@ using Harbor.Core;
 
 namespace Harbor.App.Services;
 
-/// <summary>Discovers classic Start-menu shortcuts plus a few built-in Windows apps.</summary>
+/// <summary>
+/// Discovers user-facing apps from classic Start-menu shortcuts and the shell's
+/// <c>shell:AppsFolder</c>, which also contains packaged Store/MSIX apps.
+/// </summary>
 public sealed class AppCatalogService
 {
     private static readonly string[] SkippedNameFragments =
     [
         "uninstall",
         "readme",
+        "read me",
         "release notes",
         "documentation",
+        "docs",
         "manual",
+        "manuals",
         "website",
         "homepage",
         "support",
         "feedback",
         "getting started",
         "what's new",
+        "what is new",
         "license",
         "licence",
+        "help",
+        "faq",
+        "reset preferences",
+        "reset cache",
+        "installation notes",
+        "reload configuration",
+        "send to ",
+        "restore harbor",
+        "install additional tools",
+        "installer",
+        "stack builder",
+        "skinned",
+        "htdocs folder",
     ];
+
+    // Short or generic names that should be filtered as whole entries instead of substrings
+    // (a plain "run" or "help" substring would swallow real app names).
+    private static readonly HashSet<string> SkippedExactNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "run",
+        "control panel",
+        "windows tools",
+        "administrative tools",
+        "component services",
+        "computer management",
+        "defragment and optimize drives",
+        "disk cleanup",
+        "event viewer",
+        "iscsi initiator",
+        "memory diagnostics tool",
+        "windows memory diagnostic",
+        "odbc data sources (32-bit)",
+        "odbc data sources (64-bit)",
+        "performance monitor",
+        "recovery drive",
+        "registry editor",
+        "resource monitor",
+        "services",
+        "steps recorder",
+        "character map",
+        "system configuration",
+        "system information",
+        "task scheduler",
+        "windows defender firewall with advanced security",
+        "live captions",
+        "magnifier",
+        "narrator",
+        "on-screen keyboard",
+        "voice access",
+        "voiceaccess",
+        "click to do",
+        "copilot",
+        "feedback hub",
+        "get help",
+        "get started",
+        "tips",
+        "family",
+        "bing wallpaper",
+        "quick assist",
+        "game bar",
+        "windows backup",
+        "windows powershell",
+        "windows powershell (x86)",
+        "windows powershell ise 5.1",
+        "windows powershell ise 5.1 (x86)",
+    };
+
+    // Start-menu folders whose contents are maintenance scripts, help pages, accessibility
+    // utilities or duplicate shell tools rather than normal launcher apps.
+    private static readonly HashSet<string> SkippedFolders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Startup",
+        "Administrative Tools",
+        "Accessories",
+        "Windows PowerShell",
+        "Accessibility",
+    };
+
+    private static readonly HashSet<string> DocumentExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".url",
+        ".html",
+        ".htm",
+        ".txt",
+        ".chm",
+        ".pdf",
+        ".md",
+        ".rtf",
+    };
 
     private static readonly string[] PreferredPins =
     [
@@ -43,7 +138,7 @@ public sealed class AppCatalogService
 
     public IReadOnlyList<AppEntry> Entries => _entries;
 
-    /// <summary>Incremented whenever the Start-menu catalogue is rescanned.</summary>
+    /// <summary>Incremented whenever the app catalogue is rescanned.</summary>
     public int Version { get; private set; }
 
     public void Load()
@@ -81,8 +176,18 @@ public sealed class AppCatalogService
         });
 
         var seenNames = new HashSet<string>(_entries.Select(e => e.Name), StringComparer.OrdinalIgnoreCase);
-        var seenKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+        LoadStartMenuShortcuts(seenNames, seenTargets);
+        LoadShellAppsFolder(seenNames, seenTargets);
+
+        _entries.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        Version++;
+        Log.Info($"App catalogue loaded with {_entries.Count} entries.");
+    }
+
+    private void LoadStartMenuShortcuts(HashSet<string> seenNames, HashSet<string> seenTargets)
+    {
         var directories = new[]
         {
             Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
@@ -110,6 +215,13 @@ public sealed class AppCatalogService
 
             foreach (var file in files)
             {
+                var relative = Path.GetRelativePath(directory, file);
+                var segments = relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (segments.Any(segment => SkippedFolders.Contains(segment)))
+                {
+                    continue;
+                }
+
                 var name = Path.GetFileNameWithoutExtension(file).Trim();
                 if (name.Length == 0 || seenNames.Contains(name) || IsSkipped(name))
                 {
@@ -117,18 +229,15 @@ public sealed class AppCatalogService
                 }
 
                 var shortcut = ShortcutResolver.Resolve(file);
-                if (shortcut is null)
+                if (shortcut is null || IsSkippedTarget(shortcut.TargetPath))
                 {
                     continue;
                 }
 
-                var key = AppIdentity.NormalizePath(shortcut.TargetPath) + "|" + shortcut.Arguments;
-                if (shortcut.TargetPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
-                {
-                    key = AppIdentity.NormalizePath(shortcut.TargetPath);
-                }
-
-                if (!seenKeys.Add(key))
+                // Deduplicate by executable, ignoring arguments: "VLC skinned", command-line
+                // variants and duplicate per-user/all-users shortcuts collapse to one app.
+                var key = AppIdentity.NormalizePath(shortcut.TargetPath);
+                if (key.Length == 0 || !seenTargets.Add(key))
                 {
                     continue;
                 }
@@ -158,9 +267,41 @@ public sealed class AppCatalogService
                 });
             }
         }
+    }
 
-        _entries.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-        Version++;
+    private void LoadShellAppsFolder(HashSet<string> seenNames, HashSet<string> seenTargets)
+    {
+        foreach (var app in ShellAppsNative.Enumerate())
+        {
+            var name = app.Name.Trim();
+            var id = app.AppId.Trim();
+            if (name.Length == 0 || id.Length == 0 || seenNames.Contains(name) || IsSkipped(name))
+            {
+                continue;
+            }
+
+            if (IsSkippedTarget(id) || Directory.Exists(id))
+            {
+                continue;
+            }
+
+            var isFile = File.Exists(id);
+            var target = isFile ? id : "shell:AppsFolder\\" + id;
+            var key = isFile ? AppIdentity.NormalizePath(id) : target.ToLowerInvariant();
+            if (!seenTargets.Add(key))
+            {
+                continue;
+            }
+
+            seenNames.Add(name);
+            _entries.Add(new AppEntry
+            {
+                Id = "appsfolder:" + id,
+                Name = name,
+                TargetPath = target,
+                IconPath = target,
+            });
+        }
     }
 
     public AppEntry? FindByName(string name)
@@ -206,7 +347,8 @@ public sealed class AppCatalogService
 
         var suffix = "\\" + imageName;
         return _entries.FirstOrDefault(e =>
-            AppIdentity.NormalizePath(e.TargetPath).EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+            AppIdentity.NormalizePath(e.TargetPath).EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            || AppIdentity.NormalizePath(e.IconPath).EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
     }
 
     public IReadOnlyList<PinnedApp> DefaultPins()
@@ -252,6 +394,11 @@ public sealed class AppCatalogService
 
     private static bool IsSkipped(string name)
     {
+        if (SkippedExactNames.Contains(name))
+        {
+            return true;
+        }
+
         foreach (var fragment in SkippedNameFragments)
         {
             if (name.Contains(fragment, StringComparison.OrdinalIgnoreCase))
@@ -261,5 +408,30 @@ public sealed class AppCatalogService
         }
 
         return false;
+    }
+
+    private static bool IsSkippedTarget(string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return true;
+        }
+
+        var trimmed = target.Trim().Trim('"');
+        if (trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (Directory.Exists(trimmed))
+        {
+            return true;
+        }
+
+        var extension = Path.GetExtension(trimmed);
+        return extension.Length > 0 && DocumentExtensions.Contains(extension);
     }
 }
