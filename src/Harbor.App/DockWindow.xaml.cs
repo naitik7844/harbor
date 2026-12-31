@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -37,6 +39,9 @@ public partial class DockWindow : Window, IDisposable
     private const double TooltipArrowHeight = 5;
     private const double TooltipGap = 4;
     private const double TooltipEdge = 4;
+    private const double SideTooltipRoom = 250;
+    private const double DragRemoveDistance = 46;
+    private const int AutoHideDelayMs = 450;
 
     private readonly SettingsStore _settingsStore;
     private readonly AppCatalogService _catalog;
@@ -52,6 +57,7 @@ public partial class DockWindow : Window, IDisposable
     private readonly DropShadowEffect _shadowEffect;
     private readonly DispatcherTimer _tooltipTimer;
     private readonly DispatcherTimer _trashTimer;
+    private readonly DispatcherTimer _autoHideTimer;
 
     private HwndSource? _source;
     private MenuItem? _startWithWindowsItem;
@@ -62,7 +68,9 @@ public partial class DockWindow : Window, IDisposable
     private double _pillW;
     private double _pillH;
     private double _maxPillW;
+    private double _maxPillH;
     private double _backdropCaptureWidthDip;
+    private double _backdropCaptureHeightDip;
     private DockItemElement? _hoveredElement;
     private int _tooltipIndex = -1;
     private int _bounceChildIndex = -1;
@@ -75,9 +83,15 @@ public partial class DockWindow : Window, IDisposable
     private DockItem? _dragItem;
     private DockItemElement? _dragElement;
     private List<DockItem>? _dragOriginalOrder;
-    private double _dragGrabOffsetX;
+    private double _dragGrabOffsetMain;
+    private bool _dragRemove;
     private bool _deferredRebuild;
     private DropShadowEffect? _dragShadow;
+    private bool _autoHidden;
+    private long _autoHideLastKeep;
+    private int _openMenuCount;
+    private double _dockedLeft;
+    private double _dockedTop;
     private readonly DispatcherTimer _previewShowTimer;
     private readonly DispatcherTimer _previewHideTimer;
     private DockPreviewWindow? _previewWindow;
@@ -194,6 +208,12 @@ public partial class DockWindow : Window, IDisposable
         };
         _trashTimer.Start();
 
+        _autoHideTimer = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(110),
+        };
+        _autoHideTimer.Tick += (_, _) => OnAutoHideTick();
+
         SourceInitialized += OnSourceInitialized;
         Closed += (_, _) => Dispose();
         _tracker.Changed += OnTrackerChanged;
@@ -204,6 +224,7 @@ public partial class DockWindow : Window, IDisposable
 
         ApplyTheme();
         RebuildItems(force: true);
+        UpdateAutoHideTimer();
     }
 
     public void Dispose()
@@ -216,6 +237,7 @@ public partial class DockWindow : Window, IDisposable
         _disposed = true;
         _tooltipTimer.Stop();
         _trashTimer.Stop();
+        _autoHideTimer.Stop();
         _previewShowTimer.Stop();
         _previewHideTimer.Stop();
         _previewWindow?.Close();
@@ -349,13 +371,25 @@ public partial class DockWindow : Window, IDisposable
                 _blurBrush.ImageSource = bitmap;
             }
 
-            // The backdrop is captured for the widest pill this Dock row can reach, so hovering
-            // and re-arranging never tears down the capture; show the slice behind the current
-            // (possibly magnified) pill width.
+            // The backdrop is captured for the largest pill this Dock can reach, so hovering and
+            // re-arranging never tears down the capture; show the slice behind the current
+            // (possibly magnified) pill size. Bottom docks crop horizontally, side docks vertically.
             var captureWidth = _backdropCaptureWidthDip;
-            var viewbox = captureWidth > 0 && _pillW > 0 && _pillW < captureWidth
-                ? new Rect((captureWidth - _pillW) / (2 * captureWidth), 0, _pillW / captureWidth, 1)
-                : new Rect(0, 0, 1, 1);
+            var captureHeight = _backdropCaptureHeightDip;
+            Rect viewbox;
+            if (captureWidth > 0 && captureHeight > 0 && _pillW > 0 && _pillH > 0
+                && (_pillW < captureWidth || _pillH < captureHeight))
+            {
+                var x = Math.Clamp((captureWidth - _pillW) / (2 * captureWidth), 0, 1);
+                var y = Math.Clamp((captureHeight - _pillH) / (2 * captureHeight), 0, 1);
+                var w = Math.Min(1, _pillW / captureWidth);
+                var h = Math.Min(1, _pillH / captureHeight);
+                viewbox = new Rect(x, y, w, h);
+            }
+            else
+            {
+                viewbox = new Rect(0, 0, 1, 1);
+            }
             if (_blurBrush.Viewbox != viewbox)
             {
                 _blurBrush.Viewbox = viewbox;
@@ -398,7 +432,12 @@ public partial class DockWindow : Window, IDisposable
             return;
         }
 
-        if (!_theme.Palette.UseAcrylic || Visibility != Visibility.Visible || _source is null || _pillW <= 0 || _pillH <= 0)
+        if (!_theme.Palette.UseAcrylic
+            || Visibility != Visibility.Visible
+            || _autoHidden
+            || _source is null
+            || _pillW <= 0
+            || _pillH <= 0)
         {
             _backdrop.Suspend();
             ApplyPillBackground();
@@ -415,16 +454,21 @@ public partial class DockWindow : Window, IDisposable
 
         var dpi = NativeMethods.GetDpiForWindow(hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        // Capture the widest envelope the pill can take for this row, centred on the pill. Hover
-        // magnification changes the pill width every animation frame, so keying the capture to the
-        // envelope keeps the magnifier window alive while ApplyPillBackground crops the live slice.
-        var captureWidthDip = _maxPillW > _pillW ? _maxPillW : _pillW;
+        // Capture the envelope the pill can take, centred on the pill. Hover magnification changes
+        // the pill size every animation frame, so keying the capture to the envelope keeps the
+        // magnifier window alive while ApplyPillBackground crops the live slice.
+        var placement = DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position);
+        var vertical = DockPlacementInfo.IsVertical(placement);
+        var captureWidthDip = vertical ? _pillW : (_maxPillW > _pillW ? _maxPillW : _pillW);
+        var captureHeightDip = vertical ? (_maxPillH > _pillH ? _maxPillH : _pillH) : _pillH;
         var centerPixels = rect.Left + (int)Math.Round((_pillX + _pillW / 2.0) * scale);
-        var pillWidth = (int)Math.Round(captureWidthDip * scale);
+        var centerPixelsY = rect.Top + (int)Math.Round((_pillY + _pillH / 2.0) * scale);
+        var pillWidth = Math.Max(1, (int)Math.Round(captureWidthDip * scale));
+        var pillHeight = Math.Max(1, (int)Math.Round(captureHeightDip * scale));
         var pillLeft = centerPixels - pillWidth / 2;
-        var pillTop = rect.Top + (int)Math.Round(_pillY * scale);
-        var pillHeight = (int)Math.Round(_pillH * scale);
+        var pillTop = centerPixelsY - pillHeight / 2;
         _backdropCaptureWidthDip = captureWidthDip;
+        _backdropCaptureHeightDip = captureHeightDip;
         _backdrop.Configure(pillLeft, pillTop, pillWidth, pillHeight, scale, hwnd);
         ApplyPillBackground();
     }
@@ -539,6 +583,7 @@ public partial class DockWindow : Window, IDisposable
             Visibility = target;
         }
 
+        UpdateWindowPosition();
         SyncBackdrop();
     }
 
@@ -566,6 +611,23 @@ public partial class DockWindow : Window, IDisposable
         var dpi = NativeMethods.GetDpiForWindow(hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
         var margin = (int)Math.Ceiling(20 * scale);
+        if (_autoHidden)
+        {
+            return null;
+        }
+
+        var placement = DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position);
+        if (DockPlacementInfo.IsVertical(placement) && _pillW > 0 && _pillH > 0)
+        {
+            // For a side Dock reserve the pill and its magnification/side room, not the wide
+            // tooltip corridor, so desktop icons are not pushed far away from the edge.
+            var left = (int)Math.Floor((_dockedLeft + _pillX) * scale) - margin;
+            var top = (int)Math.Floor((_dockedTop + _pillY) * scale) - margin;
+            var right = (int)Math.Ceiling((_dockedLeft + _pillX + _pillW) * scale) + margin;
+            var bottom = (int)Math.Ceiling((_dockedTop + _pillY + _pillH) * scale) + margin;
+            return new GridRect(left, top, right, bottom);
+        }
+
         return new GridRect(rect.Left - margin, rect.Top - margin, rect.Right + margin, rect.Bottom + margin);
     }
 
@@ -578,6 +640,11 @@ public partial class DockWindow : Window, IDisposable
         {
             Visibility = Visibility.Visible;
         }
+
+        _autoHideLastKeep = Environment.TickCount64;
+        SetAutoHidden(false);
+        UpdateWindowPosition();
+        SyncBackdrop();
     }
 
     private void RebuildItems(bool force)
@@ -626,18 +693,20 @@ public partial class DockWindow : Window, IDisposable
                 continue;
             }
 
-            var group = PinMatcher.FindGroup(pin, groups, matched);
+            var kind = DockDrop.Classify(pin);
+            var group = kind == DockPinKind.App ? PinMatcher.FindGroup(pin, groups, matched) : null;
             if (group is not null)
             {
                 matched.Add(group.Key);
             }
 
-            var icon = ResolveIcon(pin.IconPath, pin.IconIndex, pin.TargetPath, pin.Name);
+            var icon = ResolvePinIcon(pin, kind);
             next.Add(new DockItem
             {
                 Key = pin.MatchKey,
                 Name = pin.Name,
                 Pin = pin,
+                PinKind = kind,
                 Group = group,
                 Icon = icon,
             });
@@ -666,6 +735,33 @@ public partial class DockWindow : Window, IDisposable
             });
         }
 
+        // Minimised windows get their own tiles next to the Trash when the option is on, so a
+        // minimised window can be brought back with a single click instead of hunting its app.
+        if (_settingsStore.Settings.Dock.ShowMinimizedWindows)
+        {
+            var minimized = groups
+                .SelectMany(g => g.Windows.Where(w => w.IsMinimized).Select(w => (Group: g, Window: w)))
+                .OrderBy(x => x.Window.Title, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var (group, window) in minimized)
+            {
+                var exe = window.ExecutablePath;
+                var title = string.IsNullOrWhiteSpace(window.Title) ? group.DisplayName : window.Title.Trim();
+                var icon = exe.Length > 0
+                    ? ResolveIcon(exe, 0, exe, group.DisplayName)
+                    : ResolveIcon(null, 0, null, group.DisplayName);
+                next.Add(new DockItem
+                {
+                    Key = "window:" + window.Handle.ToString("x"),
+                    Name = title,
+                    IsWindowItem = true,
+                    Window = window,
+                    WindowGroupKey = group.Key,
+                    Icon = icon,
+                });
+            }
+        }
+
         // The Trash sits at the right end behind a hairline divider, like the macOS Dock.
         next.Add(new DockItem
         {
@@ -687,20 +783,28 @@ public partial class DockWindow : Window, IDisposable
                 var updated = next[i];
                 existing.Name = updated.Name;
                 existing.Pin = updated.Pin;
+                existing.PinKind = updated.PinKind;
                 existing.Group = updated.Group;
                 existing.Icon = updated.Icon;
                 existing.IsTrash = updated.IsTrash;
                 existing.IsFinder = updated.IsFinder;
                 existing.IsLauncher = updated.IsLauncher;
+                existing.IsWindowItem = updated.IsWindowItem;
+                existing.Window = updated.Window;
+                existing.WindowGroupKey = updated.WindowGroupKey;
 
                 if (existing.Element is not null)
                 {
                     existing.Element.Label = FormatDockLabel(existing.Name, existing.Group);
+                    existing.Element.IndicatorSide = IndicatorSideForCurrentPlacement();
+                    existing.Element.ShowDots = _settingsStore.Settings.Dock.ShowDots;
                     existing.Element.UpdateState(
                         existing.Icon,
                         existing.Group is not null,
                         existing.Group?.ActiveWindow is not null,
-                        existing.Group?.Windows.Count ?? 1);
+                        existing.Group?.Windows.Count ?? 1,
+                        BadgeFor(existing),
+                        existing.IsWindowItem);
                     existing.Element.ContextMenu = BuildItemMenu(existing);
                 }
             }
@@ -732,6 +836,10 @@ public partial class DockWindow : Window, IDisposable
                 IsRunning = item.Group is not null,
                 IsActive = item.Group?.ActiveWindow is not null,
                 WindowCount = Math.Max(1, item.Group?.Windows.Count ?? 1),
+                Badge = BadgeFor(item),
+                IsWindowItem = item.IsWindowItem,
+                ShowDots = _settingsStore.Settings.Dock.ShowDots,
+                IndicatorSide = IndicatorSideForCurrentPlacement(),
                 ContextMenu = BuildItemMenu(item),
             };
             element.ApplyTheme(_theme.Palette);
@@ -826,8 +934,42 @@ public partial class DockWindow : Window, IDisposable
         return _icons.GetRecycleBinIcon(_trashFull, "Recycle Bin");
     }
 
-    private ImageSource ResolveIcon(string? iconPath, int iconIndex, string? targetPath, string fallbackName)
-        => _icons.Resolve(iconPath, iconIndex, targetPath, fallbackName);
+    private ImageSource ResolveIcon(string? iconPath, int iconIndex, string? targetPath, string fallbackName, string? look = null)
+        => _icons.Resolve(iconPath, iconIndex, targetPath, fallbackName, look);
+
+    private ImageSource ResolvePinIcon(PinnedApp pin, DockPinKind kind)
+    {
+        if (kind == DockPinKind.App)
+        {
+            return ResolveIcon(pin.IconPath, pin.IconIndex, pin.TargetPath, pin.Name, pin.IconLook);
+        }
+
+        // Folder and file pins always use the real shell artwork for that path (wrapped in the
+        // shared tile treatment unless the pin asks for "original").
+        var icon = _icons.Get(pin.IconPath, pin.IconIndex, pin.IconLook)
+            ?? _icons.Get(pin.TargetPath, 0, pin.IconLook)
+            ?? _icons.Resolve(pin.IconPath, pin.IconIndex, pin.TargetPath, pin.Name, pin.IconLook);
+        return icon;
+    }
+
+    private string? BadgeFor(DockItem item)
+    {
+        if (!_settingsStore.Settings.Dock.ShowBadges || item.Group is null)
+        {
+            return null;
+        }
+
+        var count = WindowBadges.ForWindows(item.Group.Windows.Select(w => (string?)w.Title));
+        return WindowBadges.Format(count);
+    }
+
+    private DockIndicatorSide IndicatorSideForCurrentPlacement()
+        => DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position) switch
+        {
+            DockPlacement.Left => DockIndicatorSide.Left,
+            DockPlacement.Right => DockIndicatorSide.Right,
+            _ => DockIndicatorSide.Bottom,
+        };
 
     private void OnItemClicked(DockItem item)
     {
@@ -861,8 +1003,39 @@ public partial class DockWindow : Window, IDisposable
             return;
         }
 
+        if (item.IsWindowItem && item.Window is { } window)
+        {
+            _tracker.ActivateWindow(window.Handle);
+            return;
+        }
+
         if (item.Pin is { } pin)
         {
+            var kind = item.PinKind;
+            if (kind == DockPinKind.Folder)
+            {
+                if (_settingsStore.Settings.Dock.EnableStacks)
+                {
+                    ShowFolderStack(item, pin);
+                }
+                else
+                {
+                    StartBounce(item);
+                    ShellLauncher.Launch(pin);
+                    _tracker.Refresh();
+                }
+
+                return;
+            }
+
+            if (kind == DockPinKind.File)
+            {
+                StartBounce(item);
+                ShellLauncher.Launch(pin);
+                _tracker.Refresh();
+                return;
+            }
+
             var group = PinMatcher.FindGroup(pin, _tracker.Groups);
             if (group is not null)
             {
@@ -881,6 +1054,74 @@ public partial class DockWindow : Window, IDisposable
         }
     }
 
+    private void ShowFolderStack(DockItem item, PinnedApp pin)
+    {
+        var menu = new ContextMenu();
+        TrackMenu(menu);
+        var directory = Environment.ExpandEnvironmentVariables(pin.TargetPath.Trim().Trim('"'));
+        string[] entries = [];
+        try
+        {
+            if (Directory.Exists(directory))
+            {
+                entries = Directory.GetFileSystemEntries(directory);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not list folder stack '{directory}'", ex);
+        }
+
+        var ordered = entries
+            .OrderByDescending(Directory.Exists)
+            .ThenBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+            .Take(40)
+            .ToArray();
+
+        if (ordered.Length == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "(Empty)", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var path in ordered)
+            {
+                var entry = path;
+                var name = Path.GetFileName(entry);
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    name = entry;
+                }
+
+                AddMenuItem(menu, EscapeMenuHeader(name), () =>
+                {
+                    ShellLauncher.Launch(entry, null, null);
+                    _tracker.Refresh();
+                });
+            }
+        }
+
+        menu.Items.Add(new Separator());
+        AddMenuItem(menu, "Open in File Explorer", () =>
+        {
+            ShellLauncher.Launch(pin.TargetPath, null, null);
+            _tracker.Refresh();
+        });
+
+        if (item.Element is { } element)
+        {
+            menu.PlacementTarget = element;
+            menu.Placement = DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position) switch
+            {
+                DockPlacement.Left => PlacementMode.Right,
+                DockPlacement.Right => PlacementMode.Left,
+                _ => PlacementMode.Top,
+            };
+        }
+
+        menu.IsOpen = true;
+    }
+
     private void OnRootMouseMove(object sender, MouseEventArgs e)
     {
         if (_items.Count == 0 || _dragItem is not null)
@@ -888,9 +1129,35 @@ public partial class DockWindow : Window, IDisposable
             return;
         }
 
-        var offset = e.GetPosition(this).X - ActualWidth / 2.0;
+        var offset = MainAxisPointerOffset(e.GetPosition(this));
         UpdateTargetScales(offset);
         UpdateHover(e.GetPosition(Strip));
+    }
+
+    private double MainAxisPointerOffset(Point pointInWindow)
+        => DockPlacementInfo.IsVertical(DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position))
+            ? pointInWindow.Y - ActualHeight / 2.0
+            : pointInWindow.X - ActualWidth / 2.0;
+
+    private bool IsAppSlot(DockItem item)
+        => !item.IsFinder
+            && !item.IsLauncher
+            && !item.IsTrash
+            && !item.IsWindowItem
+            && (item.Pin is not null || item.Group is not null);
+
+    private int CountAppSlots()
+    {
+        var count = 0;
+        foreach (var item in _items)
+        {
+            if (IsAppSlot(item))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private void OnRootMouseLeave(object sender, MouseEventArgs e)
@@ -917,8 +1184,8 @@ public partial class DockWindow : Window, IDisposable
         }
 
         var childIndex = Strip.IndexOf(element);
-        var appCount = _items.Count - 3; // Finder + Launcher on the left, Recycle Bin on the right are fixed.
-        if (childIndex < 2 || childIndex > 1 + appCount || appCount <= 0)
+        var appCount = CountAppSlots();
+        if (!IsAppSlot(item) || childIndex < 2 || childIndex > 1 + appCount || appCount <= 0)
         {
             return;
         }
@@ -928,8 +1195,11 @@ public partial class DockWindow : Window, IDisposable
 
         _dragItem = item;
         _dragElement = element;
+        _dragRemove = false;
         _dragOriginalOrder = _items.GetRange(2, appCount);
-        _dragGrabOffsetX = Strip.PointFromScreen(screenPoint).X - Strip.SlotCenterX(Strip.IndexOf(element));
+        var pointerInStrip = Strip.PointFromScreen(screenPoint);
+        var pointerMain = Strip.IsVertical ? pointerInStrip.Y : pointerInStrip.X;
+        _dragGrabOffsetMain = pointerMain - Strip.SlotCenter(childIndex);
 
         _dragShadow ??= new DropShadowEffect
         {
@@ -979,12 +1249,20 @@ public partial class DockWindow : Window, IDisposable
         // The pointer-up point decides the final position (the last mouse-move may have been a
         // pixel away); then clean up the lifted icon before committing the order.
         UpdateDragVisual(screenPoint, allowReorder: true);
+        var droppedOutside = _dragRemove;
         var moved = DragOrderChanged();
         FinishDragVisuals();
         _dragItem = null;
         _dragElement = null;
+        _dragRemove = false;
 
-        if (moved)
+        if (droppedOutside && item.Pin is { } draggedPin)
+        {
+            // Dragging a pinned icon far out of the Dock unpins it, like macOS.
+            _dragOriginalOrder = null;
+            Unpin(draggedPin);
+        }
+        else if (moved)
         {
             CommitDragOrder(item);
         }
@@ -1002,11 +1280,7 @@ public partial class DockWindow : Window, IDisposable
         }
     }
 
-    private static bool CanDragItem(DockItem item)
-        => !item.IsFinder
-            && !item.IsLauncher
-            && !item.IsTrash
-            && (item.Pin is not null || item.Group is not null);
+    private bool CanDragItem(DockItem item) => IsAppSlot(item);
 
     private void UpdateDragVisual(Point screenPoint, bool allowReorder)
     {
@@ -1022,19 +1296,31 @@ public partial class DockWindow : Window, IDisposable
         }
 
         var pointerInStrip = Strip.PointFromScreen(screenPoint);
-        if (allowReorder)
+        var local = PointFromScreen(screenPoint);
+        var outside = local.X < _pillX - DragRemoveDistance
+            || local.X > _pillX + _pillW + DragRemoveDistance
+            || local.Y < _pillY - DragRemoveDistance
+            || local.Y > _pillY + _pillH + DragRemoveDistance;
+        var remove = _dragItem.Pin is not null && outside;
+        if (remove != _dragRemove)
         {
-            // The app icons occupy child indices 2..Count-3 (Finder, Launchpad on the left;
-            // separator and Recycle Bin on the right). All app slots are the same width and all
-            // scales are frozen at 1 while dragging, so evenly spaced slot centres map the
-            // pointer to a target slot directly.
-            var appCount = Strip.Children.Count - 4;
+            _dragRemove = remove;
+            element.IsRemoving = remove;
+            element.InvalidateVisual();
+        }
+
+        if (allowReorder && !_dragRemove)
+        {
+            // All app slots are the same size and all scales are frozen at 1 while dragging, so
+            // evenly spaced slot centres along the Dock's main axis map the pointer to a slot.
+            var appCount = CountAppSlots();
             if (appCount > 0)
             {
-                var firstCenter = Strip.SlotCenterX(2);
+                var firstCenter = Strip.SlotCenter(2);
                 var step = Strip.IconSize + EffectiveSpacing(Strip.BaseWidths());
+                var pointerMain = Strip.IsVertical ? pointerInStrip.Y : pointerInStrip.X;
                 var targetApp = step > 0
-                    ? (int)Math.Round((pointerInStrip.X - firstCenter) / step)
+                    ? (int)Math.Round((pointerMain - firstCenter) / step)
                     : 0;
                 targetApp = Math.Clamp(targetApp, 0, appCount - 1);
                 var desiredChildIndex = 2 + targetApp;
@@ -1050,9 +1336,15 @@ public partial class DockWindow : Window, IDisposable
             }
         }
 
-        var slotCenter = Strip.SlotCenterX(childIndex);
-        var offsetX = pointerInStrip.X - _dragGrabOffsetX - slotCenter;
+        var slotCenter = Strip.SlotCenter(childIndex);
+        var pointerMainAxis = Strip.IsVertical ? pointerInStrip.Y : pointerInStrip.X;
+        var offset = pointerMainAxis - _dragGrabOffsetMain - slotCenter;
         const double lift = 3.0;
+        if (_dragRemove)
+        {
+            offset = 0;
+        }
+
         var transform = element.RenderTransform as TransformGroup;
         if (transform is null || transform.Children.Count != 2)
         {
@@ -1064,24 +1356,35 @@ public partial class DockWindow : Window, IDisposable
 
         if (transform.Children[1] is TranslateTransform translate)
         {
-            translate.X = offsetX;
-            translate.Y = -lift;
+            if (Strip.IsVertical)
+            {
+                translate.X = Strip.Placement == DockPlacement.Right ? -lift : lift;
+                translate.Y = offset;
+            }
+            else
+            {
+                translate.X = offset;
+                translate.Y = -lift;
+            }
         }
     }
 
     private void MoveAppItem(int oldChildIndex, int newChildIndex)
     {
+        var appCount = CountAppSlots();
         if (oldChildIndex < 2
             || newChildIndex < 2
-            || oldChildIndex >= _items.Count - 1
-            || newChildIndex >= _items.Count - 1
+            || oldChildIndex >= 2 + appCount
+            || newChildIndex >= 2 + appCount
+            || oldChildIndex >= _items.Count
+            || newChildIndex >= _items.Count
             || oldChildIndex == newChildIndex)
         {
             return;
         }
 
         var item = _items[oldChildIndex];
-        if (item.Element is null)
+        if (item.Element is null || !IsAppSlot(item))
         {
             return;
         }
@@ -1176,8 +1479,12 @@ public partial class DockWindow : Window, IDisposable
             element.RenderTransform = null;
             element.RenderTransformOrigin = new Point(0, 0);
             element.Effect = null;
+            element.IsRemoving = false;
+            element.InvalidateVisual();
             Panel.SetZIndex(element, 0);
         }
+
+        _dragRemove = false;
     }
 
     private void CommitDragOrder(DockItem dragged)
@@ -1248,7 +1555,7 @@ public partial class DockWindow : Window, IDisposable
 
         // Put the Dock back under the pointer's magnification after the drop.
         var local = PointFromScreen(screenPoint);
-        UpdateTargetScales(local.X - ActualWidth / 2.0);
+        UpdateTargetScales(MainAxisPointerOffset(local));
     }
 
     private void OnContextMenuOpening(object? sender, ContextMenuEventArgs e)
@@ -1394,8 +1701,28 @@ public partial class DockWindow : Window, IDisposable
         _previewItem = item;
         _previewPointerInside = false;
 
-        var center = element.TranslatePoint(new Point(element.ActualWidth / 2.0, 0), this);
-        var anchorCenterX = Left + center.X;
+        var placement = DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position);
+        if (DockPlacementInfo.IsVertical(placement))
+        {
+            var center = element.TranslatePoint(new Point(0, element.ActualHeight / 2.0), this);
+            var anchorCenterY = Top + center.Y;
+            var pillOrigin = Pill.TranslatePoint(new Point(0, 0), this);
+            var anchorEdgeX = placement == DockPlacement.Left
+                ? Left + pillOrigin.X + Pill.ActualWidth
+                : Left + pillOrigin.X;
+            _previewWindow.ShowForSide(
+                item.Icon,
+                group.Windows,
+                _theme.Palette,
+                placement == DockPlacement.Left,
+                anchorCenterY,
+                anchorEdgeX,
+                SystemParameters.WorkArea);
+            return;
+        }
+
+        var centerBottom = element.TranslatePoint(new Point(element.ActualWidth / 2.0, 0), this);
+        var anchorCenterX = Left + centerBottom.X;
         var pillTopY = Top + Pill.TranslatePoint(new Point(0, 0), this).Y;
         _previewWindow.ShowFor(item.Icon, group.Windows, _theme.Palette, anchorCenterX, pillTopY, SystemParameters.WorkArea);
     }
@@ -1500,25 +1827,42 @@ public partial class DockWindow : Window, IDisposable
         TooltipBubble.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var size = TooltipBubble.DesiredSize;
         var origin = element.TranslatePoint(new Point(0, 0), this);
+        var placement = DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position);
+        if (DockPlacementInfo.IsVertical(placement))
+        {
+            TooltipArrow.Visibility = Visibility.Collapsed;
+            var pillOrigin = Pill.TranslatePoint(new Point(0, 0), this);
+            var centerY = origin.Y + element.ActualHeight / 2.0;
+            var left = placement == DockPlacement.Left
+                ? pillOrigin.X + Pill.ActualWidth + TooltipGap
+                : pillOrigin.X - size.Width - TooltipGap;
+            left = Math.Round(Math.Clamp(left, TooltipEdge, Math.Max(TooltipEdge, ActualWidth - size.Width - TooltipEdge)));
+            var top = Math.Round(Math.Clamp(centerY - size.Height / 2.0, 2, Math.Max(2, ActualHeight - size.Height - 2)));
+            Canvas.SetLeft(TooltipBubble, left);
+            Canvas.SetTop(TooltipBubble, top);
+            return;
+        }
+
+        TooltipArrow.Visibility = Visibility.Visible;
         var centerX = origin.X + element.ActualWidth / 2.0;
         var maxLeft = Math.Max(TooltipEdge, ActualWidth - size.Width - TooltipEdge);
-        var left = Math.Round(Math.Clamp(centerX - size.Width / 2.0, TooltipEdge, maxLeft));
-        var top = Math.Round(Math.Max(2, origin.Y - size.Height - TooltipArrowHeight - TooltipGap));
+        var bubbleLeft = Math.Round(Math.Clamp(centerX - size.Width / 2.0, TooltipEdge, maxLeft));
+        var bubbleTop = Math.Round(Math.Max(2, origin.Y - size.Height - TooltipArrowHeight - TooltipGap));
 
-        Canvas.SetLeft(TooltipBubble, left);
-        Canvas.SetTop(TooltipBubble, top);
+        Canvas.SetLeft(TooltipBubble, bubbleLeft);
+        Canvas.SetTop(TooltipBubble, bubbleTop);
 
         var arrowLeft = Math.Round(Math.Clamp(
             centerX - TooltipArrowWidth / 2.0,
-            left + 8,
-            Math.Max(left + 8, left + size.Width - TooltipArrowWidth - 8)));
+            bubbleLeft + 8,
+            Math.Max(bubbleLeft + 8, bubbleLeft + size.Width - TooltipArrowWidth - 8)));
         Canvas.SetLeft(TooltipArrow, arrowLeft);
-        Canvas.SetTop(TooltipArrow, top + size.Height - 1);
+        Canvas.SetTop(TooltipArrow, bubbleTop + size.Height - 1);
     }
 
     private void StartBounce(DockItem item)
     {
-        if (item.Element is null)
+        if (item.Element is null || !_settingsStore.Settings.Dock.BounceOnLaunch)
         {
             return;
         }
@@ -1671,7 +2015,9 @@ public partial class DockWindow : Window, IDisposable
     {
         var dock = _settingsStore.Settings.Dock;
         var spacing = dock.Spacing;
-        if (bases.Count < 2 || dock.MinWidth <= 0)
+        if (bases.Count < 2
+            || dock.MinWidth <= 0
+            || DockPlacementInfo.IsVertical(DockPlacementInfo.Parse(dock.Position)))
         {
             return spacing;
         }
@@ -1696,24 +2042,73 @@ public partial class DockWindow : Window, IDisposable
     private void ApplyLayout(double[] scales)
     {
         var dock = _settingsStore.Settings.Dock;
+        var placement = DockPlacementInfo.Parse(dock.Position);
+        var vertical = DockPlacementInfo.IsVertical(placement);
         var bases = Strip.BaseWidths();
         var spacing = EffectiveSpacing(bases);
         var total = bases.Length > 0 ? DockLayout.TotalWidth(bases, scales, spacing) : 0;
-        var pillHeight = dock.IconSize + TopPad + DotZone + BottomPad;
+        var pillThickness = dock.IconSize + TopPad + DotZone + BottomPad;
         var extraTop = (dock.MaxScale - 1.0) * dock.IconSize + TopSpare;
-
-        // The window itself stays a fixed size for the current item count so per-frame hover
-        // animation only re-arranges visuals. Fully transparent pixels of the layered window
-        // pass mouse input through to windows underneath, so the spare width is harmless. The
-        // side/bottom margins leave room for the soft shadow, the top spare for magnified icons
-        // and the tooltip room for the name bubble that sits above the hovered icon.
         var influence = Math.Max(1.0, dock.IconSize * dock.InfluenceRadiusMultiplier);
         var maxTotal = bases.Length > 0
             ? DockLayout.MaxScaledWidth(bases, spacing, dock.MaxScale, influence)
             : 0;
-        var maxPillWidth = Math.Max(dock.MinWidth, maxTotal + 2 * dock.Padding);
-        var windowWidth = Math.Max(160, maxPillWidth + 2 * ShadowSide + 8);
-        var windowHeight = pillHeight + extraTop + TooltipRoom + ShadowBottom;
+        var workArea = SystemParameters.WorkArea;
+
+        double windowWidth;
+        double windowHeight;
+        double pillWidth;
+        double pillHeight;
+        double pillLeft;
+        double pillTop;
+        double maxPillWidth;
+        double maxPillHeight;
+        double dockedLeft;
+        double dockedTop;
+
+        if (!vertical)
+        {
+            // The window itself stays a fixed size for the current item count so per-frame hover
+            // animation only re-arranges visuals. Fully transparent pixels of the layered window
+            // pass mouse input through to windows underneath, so the spare width is harmless.
+            var windowWidthBottom = 0.0;
+            pillWidth = bases.Length > 0
+                ? Math.Max(dock.MinWidth, total + 2 * dock.Padding)
+                : dock.IconSize + 2 * dock.Padding;
+            maxPillWidth = Math.Max(dock.MinWidth, maxTotal + 2 * dock.Padding);
+            windowWidthBottom = Math.Max(160, maxPillWidth + 2 * ShadowSide + 8);
+            pillHeight = pillThickness;
+            pillLeft = (windowWidthBottom - pillWidth) / 2.0;
+            pillTop = 0;
+            windowHeight = pillHeight + extraTop + TooltipRoom + ShadowBottom;
+            pillTop = windowHeight - ShadowBottom - pillHeight;
+            maxPillHeight = pillHeight;
+            dockedLeft = workArea.Left + (workArea.Width - windowWidthBottom) / 2.0;
+            dockedTop = workArea.Bottom - windowHeight - dock.BottomMargin + ShadowBottom;
+            windowWidth = windowWidthBottom;
+        }
+        else
+        {
+            // Side Dock: icons stack vertically, the pill hugs the left or right edge, and the
+            // window extends onto the desktop side for magnification, tooltips and window previews.
+            var minLength = dock.MinWidth > 0 ? Math.Min(dock.MinWidth, 260) : 0;
+            pillHeight = bases.Length > 0
+                ? Math.Max(minLength, total + 2 * dock.Padding)
+                : dock.IconSize + 2 * dock.Padding;
+            maxPillHeight = Math.Max(minLength, maxTotal + 2 * dock.Padding);
+            pillWidth = pillThickness;
+            maxPillWidth = pillThickness;
+            windowWidth = Math.Max(200, pillThickness + extraTop + SideTooltipRoom + 2 * ShadowSide);
+            windowHeight = maxPillHeight + 2 * ShadowSide + 8;
+            pillLeft = placement == DockPlacement.Left
+                ? ShadowSide
+                : windowWidth - ShadowSide - pillThickness;
+            pillTop = (windowHeight - pillHeight) / 2.0;
+            dockedLeft = placement == DockPlacement.Left
+                ? workArea.Left - ShadowSide + dock.BottomMargin
+                : workArea.Right + ShadowSide - dock.BottomMargin - windowWidth;
+            dockedTop = workArea.Top + (workArea.Height - windowHeight) / 2.0;
+        }
 
         if (double.IsNaN(Width) || Math.Abs(Width - windowWidth) > 0.01 || Math.Abs(Height - windowHeight) > 0.01)
         {
@@ -1721,47 +2116,83 @@ public partial class DockWindow : Window, IDisposable
             Height = windowHeight;
         }
 
-        var pillWidth = bases.Length > 0
-            ? Math.Max(dock.MinWidth, total + 2 * dock.Padding)
-            : dock.IconSize + 2 * dock.Padding;
-
+        Pill.HorizontalAlignment = HorizontalAlignment.Left;
+        Pill.VerticalAlignment = VerticalAlignment.Top;
         Pill.Width = pillWidth;
         Pill.Height = pillHeight;
-        Pill.Margin = new Thickness(0, 0, 0, ShadowBottom);
+        Pill.Margin = new Thickness(pillLeft, pillTop, 0, 0);
         Pill.CornerRadius = new CornerRadius(dock.CornerRadius);
         PillSheen.CornerRadius = new CornerRadius(Math.Max(0, dock.CornerRadius - 1));
 
+        ShadowShape.HorizontalAlignment = HorizontalAlignment.Left;
+        ShadowShape.VerticalAlignment = VerticalAlignment.Top;
         ShadowShape.Width = pillWidth;
         ShadowShape.Height = pillHeight;
-        ShadowShape.Margin = new Thickness(0, 0, 0, ShadowBottom);
+        ShadowShape.Margin = new Thickness(pillLeft, pillTop, 0, 0);
         ShadowShape.CornerRadius = new CornerRadius(dock.CornerRadius);
 
-        var pillLeft = (windowWidth - pillWidth) / 2.0;
-        var pillTop = windowHeight - ShadowBottom - pillHeight;
         UpdateShadowClip(windowWidth, windowHeight, pillLeft, pillTop, pillWidth, pillHeight, dock.CornerRadius);
 
-        Strip.Margin = new Thickness(0, 0, 0, ShadowBottom);
+        Strip.Margin = vertical ? new Thickness(0) : new Thickness(0, 0, 0, ShadowBottom);
+        Strip.Placement = placement;
+        Strip.PillLeft = pillLeft;
+        Strip.PillThickness = pillThickness;
         Strip.IconSize = dock.IconSize;
         Strip.Spacing = spacing;
         Strip.BottomPadding = BottomPad;
         Strip.ItemBottomOffset = DotZone;
         Strip.Scales = scales;
 
-        // Anchor the glass pill (not the window edge) the configured margin above the work-area
-        // bottom; the shadow margin below the pill may run past the screen edge like a real Dock.
-        var workArea = SystemParameters.WorkArea;
-        Left = workArea.Left + (workArea.Width - windowWidth) / 2.0;
-        Top = workArea.Bottom - windowHeight - dock.BottomMargin + ShadowBottom;
-
         _pillX = pillLeft;
         _pillY = pillTop;
         _pillW = pillWidth;
         _pillH = pillHeight;
         _maxPillW = maxPillWidth;
+        _maxPillH = maxPillHeight;
+        _dockedLeft = dockedLeft;
+        _dockedTop = dockedTop;
+        UpdateWindowPosition();
 
         UpdateLayout();
         SyncBackdrop();
         UpdateTooltipPosition();
+    }
+
+    private void UpdateWindowPosition()
+    {
+        if (_disposed || double.IsNaN(Width) || double.IsNaN(Height))
+        {
+            return;
+        }
+
+        var placement = DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position);
+        var left = _dockedLeft;
+        var top = _dockedTop;
+        if (_autoHidden)
+        {
+            switch (placement)
+            {
+                case DockPlacement.Left:
+                    left -= Width;
+                    break;
+                case DockPlacement.Right:
+                    left += Width;
+                    break;
+                default:
+                    top += Height;
+                    break;
+            }
+        }
+
+        if (Math.Abs(Left - left) > 0.01)
+        {
+            Left = left;
+        }
+
+        if (Math.Abs(Top - top) > 0.01)
+        {
+            Top = top;
+        }
     }
 
     /// <summary>
@@ -1787,6 +2218,7 @@ public partial class DockWindow : Window, IDisposable
     private ContextMenu BuildItemMenu(DockItem item)
     {
         var menu = new ContextMenu();
+        TrackMenu(menu);
 
         if (item.IsLauncher)
         {
@@ -1850,8 +2282,46 @@ public partial class DockWindow : Window, IDisposable
             return menu;
         }
 
+        if (item.IsWindowItem && item.Window is { } window)
+        {
+            var handle = window.Handle;
+            AddMenuItem(menu, "Restore", () => _tracker.ActivateWindow(handle));
+            AddMenuItem(menu, "Close window", () => _tracker.CloseWindow(handle));
+            if (_settingsStore.Settings.Dock.ShowMinimizedWindows)
+            {
+                menu.Items.Add(new Separator());
+                AddMenuItem(menu, "Hide minimized windows", () =>
+                {
+                    _settingsStore.Settings.Dock.ShowMinimizedWindows = false;
+                    SaveSettings();
+                    RebuildItems(force: true);
+                });
+            }
+
+            return menu;
+        }
+
         if (item.Pin is { } pin)
         {
+            var kind = item.PinKind;
+            if (kind == DockPinKind.Folder || kind == DockPinKind.File)
+            {
+                AddMenuItem(menu, kind == DockPinKind.Folder ? "Open Folder" : "Open", () =>
+                {
+                    ShellLauncher.Launch(pin);
+                    _tracker.Refresh();
+                });
+                if (kind == DockPinKind.Folder)
+                {
+                    AddMenuItem(menu, "Show contents", () => ShowFolderStack(item, pin));
+                }
+
+                menu.Items.Add(new Separator());
+                AddIconLookMenu(menu, pin);
+                AddMenuItem(menu, "Unpin from Dock", () => Unpin(pin));
+                return menu;
+            }
+
             var group = item.Group ?? PinMatcher.FindGroup(pin, _tracker.Groups);
             if (group is not null)
             {
@@ -1879,6 +2349,7 @@ public partial class DockWindow : Window, IDisposable
             }
 
             menu.Items.Add(new Separator());
+            AddIconLookMenu(menu, pin);
             AddMenuItem(menu, "Unpin from Dock", () => Unpin(pin));
         }
         else if (item.Group is { } group)
@@ -1914,7 +2385,87 @@ public partial class DockWindow : Window, IDisposable
     private ContextMenu BuildBackgroundMenu()
     {
         var menu = new ContextMenu();
+        TrackMenu(menu);
         AddMenuItem(menu, "Open Launchpad", _openLaunchpad);
+        menu.Items.Add(new Separator());
+
+        var positionMenu = new MenuItem { Header = "Dock Position" };
+        var positionBottom = new MenuItem { Header = "Bottom", IsCheckable = true };
+        var positionLeft = new MenuItem { Header = "Left", IsCheckable = true };
+        var positionRight = new MenuItem { Header = "Right", IsCheckable = true };
+        positionBottom.Click += (_, _) => ApplyDockPosition("bottom");
+        positionLeft.Click += (_, _) => ApplyDockPosition("left");
+        positionRight.Click += (_, _) => ApplyDockPosition("right");
+        positionMenu.Items.Add(positionBottom);
+        positionMenu.Items.Add(positionLeft);
+        positionMenu.Items.Add(positionRight);
+        menu.Items.Add(positionMenu);
+
+        var autoHide = new MenuItem { Header = "Auto-hide Dock", IsCheckable = true };
+        autoHide.Click += (_, _) =>
+        {
+            _settingsStore.Settings.Dock.AutoHide = autoHide.IsChecked;
+            SaveSettings();
+            _autoHideLastKeep = Environment.TickCount64;
+            UpdateAutoHideTimer();
+        };
+        menu.Items.Add(autoHide);
+
+        var smartHide = new MenuItem { Header = "Smart Hide (when no window overlaps)", IsCheckable = true };
+        smartHide.Click += (_, _) =>
+        {
+            _settingsStore.Settings.Dock.SmartHide = smartHide.IsChecked;
+            SaveSettings();
+            _autoHideLastKeep = Environment.TickCount64;
+            UpdateAutoHideTimer();
+        };
+        menu.Items.Add(smartHide);
+
+        menu.Items.Add(new Separator());
+
+        var minimized = new MenuItem { Header = "Show minimized windows in Dock", IsCheckable = true };
+        minimized.Click += (_, _) =>
+        {
+            _settingsStore.Settings.Dock.ShowMinimizedWindows = minimized.IsChecked;
+            SaveSettings();
+            RebuildItems(force: true);
+        };
+        menu.Items.Add(minimized);
+
+        var badges = new MenuItem { Header = "Show unread badges", IsCheckable = true };
+        badges.Click += (_, _) =>
+        {
+            _settingsStore.Settings.Dock.ShowBadges = badges.IsChecked;
+            SaveSettings();
+            RebuildItems(force: false);
+        };
+        menu.Items.Add(badges);
+
+        var dots = new MenuItem { Header = "Show running indicators", IsCheckable = true };
+        dots.Click += (_, _) =>
+        {
+            _settingsStore.Settings.Dock.ShowDots = dots.IsChecked;
+            SaveSettings();
+            RebuildItems(force: false);
+        };
+        menu.Items.Add(dots);
+
+        var stacks = new MenuItem { Header = "Folder stacks", IsCheckable = true };
+        stacks.Click += (_, _) =>
+        {
+            _settingsStore.Settings.Dock.EnableStacks = stacks.IsChecked;
+            SaveSettings();
+        };
+        menu.Items.Add(stacks);
+
+        var bounce = new MenuItem { Header = "Bounce on launch", IsCheckable = true };
+        bounce.Click += (_, _) =>
+        {
+            _settingsStore.Settings.Dock.BounceOnLaunch = bounce.IsChecked;
+            SaveSettings();
+        };
+        menu.Items.Add(bounce);
+
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "Reload apps", () =>
         {
@@ -1932,6 +2483,19 @@ public partial class DockWindow : Window, IDisposable
         menu.Items.Add(_startWithWindowsItem);
         menu.Opened += (_, _) =>
         {
+            var dock = _settingsStore.Settings.Dock;
+            var placement = DockPlacementInfo.Parse(dock.Position);
+            positionBottom.IsChecked = placement == DockPlacement.Bottom;
+            positionLeft.IsChecked = placement == DockPlacement.Left;
+            positionRight.IsChecked = placement == DockPlacement.Right;
+            autoHide.IsChecked = dock.AutoHide;
+            smartHide.IsChecked = dock.SmartHide;
+            smartHide.IsEnabled = dock.AutoHide;
+            minimized.IsChecked = dock.ShowMinimizedWindows;
+            badges.IsChecked = dock.ShowBadges;
+            dots.IsChecked = dock.ShowDots;
+            stacks.IsChecked = dock.EnableStacks;
+            bounce.IsChecked = dock.BounceOnLaunch;
             if (_startWithWindowsItem is not null)
             {
                 _startWithWindowsItem.IsChecked = _getStartWithWindows();
@@ -1941,6 +2505,107 @@ public partial class DockWindow : Window, IDisposable
         menu.Items.Add(new Separator());
         AddMenuItem(menu, "Exit Harbor", ExitHarbor);
         return menu;
+    }
+
+    private void TrackMenu(ContextMenu menu)
+    {
+        menu.Opened += (_, _) =>
+        {
+            _openMenuCount++;
+            _autoHideLastKeep = Environment.TickCount64;
+        };
+        menu.Closed += (_, _) =>
+        {
+            _openMenuCount = Math.Max(0, _openMenuCount - 1);
+            _autoHideLastKeep = Environment.TickCount64;
+        };
+    }
+
+    private void AddIconLookMenu(ContextMenu menu, PinnedApp pin)
+    {
+        var lookMenu = new MenuItem { Header = "Icon look" };
+        var options = new (string Label, string Value)[]
+        {
+            ("Automatic (Big Sur)", ""),
+            ("WhiteSur (White)", "white"),
+            ("Dark", "dark"),
+            ("Brand colour", "brand"),
+            ("Original Windows icon", "original"),
+        };
+
+        var items = new List<(MenuItem Item, string Value)>();
+        foreach (var (label, value) in options)
+        {
+            var entry = new MenuItem { Header = label, IsCheckable = true };
+            var chosen = value;
+            entry.Click += (_, _) => SetPinLook(pin, chosen);
+            lookMenu.Items.Add(entry);
+            items.Add((entry, value));
+        }
+
+        lookMenu.SubmenuOpened += (_, _) =>
+        {
+            var current = NormalizeIconLook(pin.IconLook);
+            foreach (var (entry, value) in items)
+            {
+                entry.IsChecked = current.Equals(value, StringComparison.OrdinalIgnoreCase);
+            }
+        };
+        menu.Items.Add(lookMenu);
+    }
+
+    private static string NormalizeIconLook(string? look)
+    {
+        if (string.IsNullOrWhiteSpace(look))
+        {
+            return "";
+        }
+
+        return look.Trim().ToLowerInvariant() switch
+        {
+            "white" or "dark" or "brand" or "original" => look.Trim().ToLowerInvariant(),
+            _ => "",
+        };
+    }
+
+    private void SetPinLook(PinnedApp pin, string look)
+    {
+        var list = _settingsStore.Settings.PinnedApps;
+        var index = list.FindIndex(p =>
+            ReferenceEquals(p, pin)
+            || (pin.Id.Length > 0 && p.Id.Equals(pin.Id, StringComparison.OrdinalIgnoreCase))
+            || p.MatchKey.Equals(pin.MatchKey, StringComparison.OrdinalIgnoreCase));
+        if (index < 0)
+        {
+            return;
+        }
+
+        var current = NormalizeIconLook(list[index].IconLook);
+        if (current.Equals(look, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        list[index] = list[index] with { IconLook = look };
+        SaveSettings();
+        RebuildItems(force: false);
+    }
+
+    private void ApplyDockPosition(string position)
+    {
+        var dock = _settingsStore.Settings.Dock;
+        var parsed = DockPlacementInfo.Format(DockPlacementInfo.Parse(position));
+        if (dock.Position.Equals(parsed, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        dock.Position = parsed;
+        dock.Normalize();
+        SaveSettings();
+        ResetHoverState();
+        RebuildItems(force: true);
+        UpdateAutoHideTimer();
     }
 
     private static void AddMenuItem(ContextMenu menu, string header, Action action)
@@ -2049,6 +2714,262 @@ public partial class DockWindow : Window, IDisposable
         Application.Current.Shutdown();
     }
 
+    private void UpdateAutoHideTimer()
+    {
+        if (_disposed || _autoHideTimer is null)
+        {
+            return;
+        }
+
+        var autoHideEnabled = _settingsStore.Settings.Dock.AutoHide;
+        if (autoHideEnabled)
+        {
+            if (!_autoHideTimer.IsEnabled)
+            {
+                _autoHideTimer.Start();
+            }
+
+            OnAutoHideTick();
+        }
+        else
+        {
+            _autoHideTimer.Stop();
+            SetAutoHidden(false);
+        }
+    }
+
+    private void OnAutoHideTick()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var dock = _settingsStore.Settings.Dock;
+        if (!dock.AutoHide)
+        {
+            SetAutoHidden(false);
+            return;
+        }
+
+        if (Visibility != Visibility.Visible || _tracker.IsFullscreen || _suppressed)
+        {
+            if (_autoHidden)
+            {
+                SetAutoHidden(false);
+            }
+
+            return;
+        }
+
+        var placement = DockPlacementInfo.Parse(dock.Position);
+        var workArea = SystemParameters.WorkArea;
+        var pillLeft = _dockedLeft + _pillX;
+        var pillTop = _dockedTop + _pillY;
+
+        var cursorAtEdge = false;
+        if (NativeMethods.GetCursorPos(out var cursor))
+        {
+            var cursorDip = DeviceToDip(new Point(cursor.X, cursor.Y));
+            var edgeSpan = placement switch
+            {
+                DockPlacement.Left => new PixelRect(workArea.Left, pillTop, 1, _pillH),
+                DockPlacement.Right => new PixelRect(workArea.Right, pillTop, 1, _pillH),
+                _ => new PixelRect(pillLeft, workArea.Bottom, _pillW, 1),
+            };
+            cursorAtEdge = DockAutoHide.IsCursorAtEdge(cursorDip.X, cursorDip.Y, edgeSpan, placement, tolerance: 4);
+        }
+
+        var hovering = IsMouseOver || Root.IsMouseOver || _hoveredElement is not null;
+        var dragging = _dragItem is not null;
+        var menuOpen = _openMenuCount > 0;
+        var previewOpen = _previewItem is not null || _previewWindow is { IsVisible: true };
+
+        var dockRect = new PixelRect(pillLeft, pillTop, _pillW, _pillH);
+        var visibleWindows = new List<PixelRect>();
+        foreach (var group in _tracker.Groups)
+        {
+            foreach (var window in group.Windows)
+            {
+                if (!window.IsVisible || window.IsCloaked || window.IsMinimized)
+                {
+                    continue;
+                }
+
+                var rect = PixelRectToDip(window.Bounds);
+                if (rect.Width > 0 && rect.Height > 0)
+                {
+                    visibleWindows.Add(rect);
+                }
+            }
+        }
+
+        var overlapped = DockAutoHide.AnyOverlap(dockRect, visibleWindows);
+        var desktopForeground = IsDesktopForeground();
+        var keep = DockAutoHide.ShouldKeepVisible(
+            hovering,
+            dragging,
+            menuOpen,
+            previewOpen,
+            cursorAtEdge,
+            dock.SmartHide,
+            overlapped,
+            desktopForeground);
+
+        var now = Environment.TickCount64;
+        if (keep)
+        {
+            _autoHideLastKeep = now;
+            SetAutoHidden(false);
+            return;
+        }
+
+        if (_autoHidden || now - _autoHideLastKeep >= AutoHideDelayMs)
+        {
+            SetAutoHidden(true);
+        }
+    }
+
+    private void SetAutoHidden(bool hidden)
+    {
+        if (_autoHidden == hidden)
+        {
+            return;
+        }
+
+        _autoHidden = hidden;
+        if (hidden)
+        {
+            ResetHoverState();
+            HideTooltip();
+            HidePreview();
+        }
+
+        UpdateWindowPosition();
+        SyncBackdrop();
+    }
+
+    private Point DeviceToDip(Point devicePoint)
+    {
+        var source = PresentationSource.FromVisual(this);
+        if (source?.CompositionTarget is { } target)
+        {
+            return target.TransformFromDevice.Transform(devicePoint);
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return new Point(devicePoint.X / dpi.DpiScaleX, devicePoint.Y / dpi.DpiScaleY);
+    }
+
+    private PixelRect PixelRectToDip(PixelRect deviceRect)
+    {
+        var topLeft = DeviceToDip(new Point(deviceRect.Left, deviceRect.Top));
+        var bottomRight = DeviceToDip(new Point(deviceRect.Right, deviceRect.Bottom));
+        return new PixelRect(topLeft.X, topLeft.Y, bottomRight.X - topLeft.X, bottomRight.Y - topLeft.Y);
+    }
+
+    private static bool IsDesktopForeground()
+    {
+        var foreground = NativeMethods.GetForegroundWindow();
+        if (foreground == nint.Zero)
+        {
+            return true;
+        }
+
+        var builder = new StringBuilder(128);
+        NativeMethods.GetClassName(foreground, builder, builder.Capacity);
+        var className = builder.ToString();
+        return className.Equals("Progman", StringComparison.OrdinalIgnoreCase)
+            || className.Equals("WorkerW", StringComparison.OrdinalIgnoreCase)
+            || className.Equals("Shell_TrayWnd", StringComparison.OrdinalIgnoreCase)
+            || className.Equals("Shell_SecondaryTrayWnd", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void OnWindowDragEnter(object sender, DragEventArgs e) => HandleWindowDragOver(e);
+
+    private void OnWindowDragOver(object sender, DragEventArgs e) => HandleWindowDragOver(e);
+
+    private static void HandleWindowDragOver(DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop)
+            ? DragDropEffects.Copy
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnWindowDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
+        {
+            return;
+        }
+
+        var added = false;
+        foreach (var path in files)
+        {
+            added |= AddDroppedPath(path);
+        }
+
+        if (added)
+        {
+            SaveSettings();
+            RebuildItems(force: true);
+            _tracker.Refresh();
+        }
+    }
+
+    private bool AddDroppedPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var expanded = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+        if (!File.Exists(expanded) && !Directory.Exists(expanded))
+        {
+            return false;
+        }
+
+        PinnedApp pin;
+        if (expanded.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) && File.Exists(expanded))
+        {
+            var shortcut = ShortcutResolver.Resolve(expanded);
+            if (shortcut is not null)
+            {
+                var shownName = Path.GetFileNameWithoutExtension(expanded);
+                pin = DockDrop.CreatePin(
+                    shortcut.TargetPath,
+                    string.IsNullOrWhiteSpace(shownName) ? null : shownName,
+                    shortcut.Arguments,
+                    shortcut.WorkingDirectory,
+                    shortcut.IconPath,
+                    shortcut.IconIndex);
+            }
+            else
+            {
+                pin = DockDrop.CreatePin(expanded);
+            }
+        }
+        else
+        {
+            pin = DockDrop.CreatePin(expanded);
+        }
+
+        var pins = _settingsStore.Settings.PinnedApps;
+        var duplicate = pins.Any(p =>
+            p.Id.Equals(pin.Id, StringComparison.OrdinalIgnoreCase)
+            || p.MatchKey.Equals(pin.MatchKey, StringComparison.OrdinalIgnoreCase));
+        if (duplicate)
+        {
+            return false;
+        }
+
+        pins.Add(pin);
+        return true;
+    }
+
     private sealed class DockItem
     {
         public string Key { get; init; } = "";
@@ -2056,6 +2977,10 @@ public partial class DockWindow : Window, IDisposable
         public bool IsTrash { get; set; }
         public bool IsFinder { get; set; }
         public bool IsLauncher { get; set; }
+        public bool IsWindowItem { get; set; }
+        public DockPinKind PinKind { get; set; }
+        public WindowInfo? Window { get; set; }
+        public string WindowGroupKey { get; set; } = "";
         public PinnedApp? Pin { get; set; }
         public AppWindowGroup? Group { get; set; }
         public ImageSource? Icon { get; set; }

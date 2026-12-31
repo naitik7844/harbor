@@ -31,11 +31,21 @@ internal sealed class DockSeparatorElement : FrameworkElement
             return;
         }
 
+        var pen = new Pen(_brush, 1.0);
+        pen.Freeze();
+        if (ActualWidth > ActualHeight)
+        {
+            // Side Dock: the divider runs horizontally between the apps and the Trash.
+            var width = ActualWidth * 0.74;
+            var left = (ActualWidth - width) / 2.0;
+            var y = Math.Round(ActualHeight / 2.0) + 0.5;
+            drawingContext.DrawLine(pen, new Point(left, y), new Point(left + width, y));
+            return;
+        }
+
         var height = ActualHeight * 0.74;
         var top = (ActualHeight - height) / 2.0;
         var x = Math.Round(ActualWidth / 2.0) + 0.5;
-        var pen = new Pen(_brush, 1.0);
-        pen.Freeze();
         drawingContext.DrawLine(pen, new Point(x, top), new Point(x, top + height));
     }
 }

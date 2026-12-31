@@ -21,6 +21,17 @@ internal sealed class DockStrip : Panel
     /// <summary>Extra height below each icon reserved for the running indicator.</summary>
     public double ItemBottomOffset { get; set; } = 5;
 
+    /// <summary>Screen edge the Dock hugs; left/right arrange icons vertically.</summary>
+    public DockPlacement Placement { get; set; } = DockPlacement.Bottom;
+
+    /// <summary>For a side Dock: the pill's left edge in strip/window coordinates.</summary>
+    public double PillLeft { get; set; }
+
+    /// <summary>For a side Dock: the pill's cross-axis thickness.</summary>
+    public double PillThickness { get; set; }
+
+    public bool IsVertical => DockPlacementInfo.IsVertical(Placement);
+
     /// <summary>Index (in <see cref="Panel.Children"/>) of the icon currently hopping up.</summary>
     public int BounceIndex
     {
@@ -86,11 +97,10 @@ internal sealed class DockStrip : Panel
     }
 
     /// <summary>
-    /// Arranged centre X (in strip coordinates) of the child at <paramref name="childIndex"/>,
-    /// calculated from the layout rather than the child's transform. Used while dragging so a
-    /// lifted icon's own render transform cannot feed back into the drop-slot calculation.
+    /// Arranged centre of the child along the Dock's main axis (X for a bottom Dock, Y for a side
+    /// Dock), calculated from the layout rather than the child's transform. Used while dragging.
     /// </summary>
-    public double SlotCenterX(int childIndex)
+    public double SlotCenter(int childIndex)
     {
         if (childIndex < 0 || childIndex >= InternalChildren.Count)
         {
@@ -100,8 +110,11 @@ internal sealed class DockStrip : Panel
         var bases = BaseWidths();
         var scales = NormalizedScales(InternalChildren.Count);
         var layouts = DockLayout.Arrange(bases, scales, Spacing);
-        return ActualWidth / 2.0 + layouts[childIndex].X + layouts[childIndex].Width / 2.0;
+        var center = IsVertical ? ActualHeight / 2.0 : ActualWidth / 2.0;
+        return center + layouts[childIndex].X + layouts[childIndex].Width / 2.0;
     }
+
+    public double SlotCenterX(int childIndex) => SlotCenter(childIndex);
 
     protected override Size MeasureOverride(Size availableSize)
     {
@@ -112,6 +125,10 @@ internal sealed class DockStrip : Panel
             {
                 child.Measure(new Size(SeparatorWidth, IconSize));
             }
+            else if (IsVertical)
+            {
+                child.Measure(new Size(IconSize * 2.5 + ItemBottomOffset, IconSize * 2.5));
+            }
             else
             {
                 child.Measure(new Size(IconSize * 2.5, IconSize * 2.5 + ItemBottomOffset));
@@ -119,10 +136,15 @@ internal sealed class DockStrip : Panel
         }
 
         var scales = NormalizedScales(count);
-        var width = DockLayout.TotalWidth(BaseWidths(), scales, Spacing);
+        var main = DockLayout.TotalWidth(BaseWidths(), scales, Spacing);
         var maxScale = scales.Length == 0 ? 1.0 : scales.Max();
+        if (IsVertical)
+        {
+            return new Size(IconSize * maxScale + ItemBottomOffset, main);
+        }
+
         var height = IconSize * maxScale + ItemBottomOffset + BottomPadding;
-        return new Size(width, height);
+        return new Size(main, height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -135,6 +157,12 @@ internal sealed class DockStrip : Panel
 
         var scales = NormalizedScales(count);
         var layouts = DockLayout.Arrange(BaseWidths(), scales, Spacing);
+        if (IsVertical)
+        {
+            ArrangeVertical(finalSize, layouts);
+            return finalSize;
+        }
+
         for (var i = 0; i < count; i++)
         {
             var child = InternalChildren[i];
@@ -159,6 +187,38 @@ internal sealed class DockStrip : Panel
         }
 
         return finalSize;
+    }
+
+    private void ArrangeVertical(Size finalSize, DockItemLayout[] layouts)
+    {
+        var count = InternalChildren.Count;
+        var centerY = finalSize.Height / 2.0;
+        for (var i = 0; i < count; i++)
+        {
+            var child = InternalChildren[i];
+            var slotY = centerY + layouts[i].X;
+            if (IsSeparator(child))
+            {
+                // A horizontal hairline spanning the unmagnified icon band, centred in the pill.
+                var separatorX = PillLeft + ((PillThickness - IconSize) / 2.0);
+                child.Arrange(new Rect(separatorX, slotY, IconSize, SeparatorWidth));
+                continue;
+            }
+
+            var size = layouts[i].Width;
+            var itemWidth = size + ItemBottomOffset;
+            var itemHeight = size;
+            var x = Placement == DockPlacement.Left
+                ? PillLeft + BottomPadding
+                : PillLeft + PillThickness - BottomPadding - itemWidth;
+            var y = slotY;
+            if (i == _bounceIndex)
+            {
+                y -= _bounceOffset;
+            }
+
+            child.Arrange(new Rect(x, y, itemWidth, itemHeight));
+        }
     }
 
     private double[] NormalizedScales(int count)

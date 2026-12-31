@@ -17,7 +17,7 @@ public sealed class IconService
     private static BitmapSource? _resourceMonitorIcon;
     private static BitmapSource? _harborIcon;
 
-    public BitmapSource? Get(string? path, int index = 0)
+    public BitmapSource? Get(string? path, int index = 0, string? look = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -25,25 +25,54 @@ public sealed class IconService
         }
 
         var expanded = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
-        var key = expanded + "#" + index.ToString();
+        var normalizedLook = NormalizeLook(look);
+        var key = expanded + "#" + index.ToString() + "#" + normalizedLook;
         if (_cache.TryGetValue(key, out var cached))
         {
             return cached;
         }
 
         var icon = Load(expanded, index);
-        if (icon is not null)
+        if (icon is not null && normalizedLook != "original")
         {
-            icon = MacIconStyler.Style(icon);
+            icon = MacIconStyler.Style(icon, normalizedLook.Length == 0 ? null : normalizedLook);
         }
 
         _cache[key] = icon;
         return icon;
     }
 
-    /// <summary>Icon for a shortcut/app entry, falling back to the target executable and a letter tile.</summary>
-    public ImageSource Resolve(string? iconPath, int iconIndex, string? targetPath, string fallbackName)
+    private static string NormalizeLook(string? look)
     {
+        if (string.IsNullOrWhiteSpace(look))
+        {
+            return "";
+        }
+
+        return look.Trim().ToLowerInvariant() switch
+        {
+            "white" or "dark" or "brand" or "original" => look.Trim().ToLowerInvariant(),
+            _ => "",
+        };
+    }
+
+    /// <summary>Icon for a shortcut/app entry, falling back to the target executable and a letter tile.</summary>
+    public ImageSource Resolve(string? iconPath, int iconIndex, string? targetPath, string fallbackName, string? look = null)
+    {
+        var normalizedLook = NormalizeLook(look);
+        if (normalizedLook.Length > 0)
+        {
+            // A per-pin icon look always starts from the app's real shell icon, even when the app
+            // is in the bundled Mac pack, so "Original" really shows the Windows icon and the tile
+            // looks are applied to the source artwork.
+            var custom = Get(iconPath, iconIndex, normalizedLook)
+                ?? Get(targetPath, 0, normalizedLook);
+            if (custom is not null)
+            {
+                return custom;
+            }
+        }
+
         if (MacIconCatalog.IsFinder(fallbackName, targetPath, iconPath))
         {
             return GetFinderIcon();
@@ -115,30 +144,35 @@ public sealed class IconService
 
     private static BitmapSource? Load(string path, int index)
     {
-        if (!File.Exists(path))
+        var isFile = File.Exists(path);
+        var isDirectory = !isFile && Directory.Exists(path);
+        if (!isFile && !isDirectory)
         {
             return null;
         }
 
-        try
+        if (isFile)
         {
-            var hicons = new nint[1];
-            var ids = new uint[1];
-            var count = NativeMethods.PrivateExtractIcons(path, index, 256, 256, hicons, ids, 1, 0);
-            if (count > 0 && hicons[0] != 0)
+            try
             {
-                try
+                var hicons = new nint[1];
+                var ids = new uint[1];
+                var count = NativeMethods.PrivateExtractIcons(path, index, 256, 256, hicons, ids, 1, 0);
+                if (count > 0 && hicons[0] != 0)
                 {
-                    return Convert(hicons[0]);
-                }
-                finally
-                {
-                    NativeMethods.DestroyIcon(hicons[0]);
+                    try
+                    {
+                        return Convert(hicons[0]);
+                    }
+                    finally
+                    {
+                        NativeMethods.DestroyIcon(hicons[0]);
+                    }
                 }
             }
-        }
-        catch (Exception)
-        {
+            catch (Exception)
+            {
+            }
         }
 
         try

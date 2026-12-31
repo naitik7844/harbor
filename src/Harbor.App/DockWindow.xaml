@@ -15,7 +15,11 @@
         Focusable="False"
         WindowStartupLocation="Manual"
         UseLayoutRounding="True"
-        SnapsToDevicePixels="True">
+        SnapsToDevicePixels="True"
+        AllowDrop="True"
+        DragEnter="OnWindowDragEnter"
+        DragOver="OnWindowDragOver"
+        Drop="OnWindowDrop">
     <Grid x:Name="Root"
           MouseMove="OnRootMouseMove"
           MouseLeave="OnRootMouseLeave">

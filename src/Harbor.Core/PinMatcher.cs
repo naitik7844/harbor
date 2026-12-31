@@ -15,6 +15,12 @@ public static class PinMatcher
         ArgumentNullException.ThrowIfNull(pin);
         ArgumentNullException.ThrowIfNull(groups);
 
+        // Folder stacks and file pins are not apps; they never claim a running window group.
+        if (DockDrop.Classify(pin) != DockPinKind.App)
+        {
+            return null;
+        }
+
         var key = pin.MatchKey;
 
         // 1. Exact executable (or fallback) key match.

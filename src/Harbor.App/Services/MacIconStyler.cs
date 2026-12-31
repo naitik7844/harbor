@@ -23,10 +23,17 @@ internal static class MacIconStyler
     /// <summary>Maps the legacy 8..248 drawing box used by Finder/Launcher/Trash onto the shared tile box.</summary>
     public static readonly Transform ContentTransform = CreateContentTransform();
 
-    public static BitmapSource Style(BitmapSource source)
+    public static BitmapSource Style(BitmapSource source, string? look = null)
     {
         try
         {
+            var mode = look?.Trim().ToLowerInvariant() ?? "";
+            if (mode == "original")
+            {
+                return source;
+            }
+
+            var explicitLook = mode is "white" or "dark" or "brand";
             var bgra = source.Format == PixelFormats.Bgra32
                 ? source
                 : new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
@@ -108,7 +115,9 @@ internal static class MacIconStyler
 
                 var tile = new Rect(TileLeft, TileTop, TileSize, TileSize);
                 var tileGeometry = new RectangleGeometry(tile, TileRadius, TileRadius);
-                var (top, bottom) = TileColors(averageRed, averageGreen, averageBlue, luminance, fullBleed);
+                var (top, bottom) = explicitLook
+                    ? LookColors(mode, averageRed, averageGreen, averageBlue, luminance)
+                    : TileColors(averageRed, averageGreen, averageBlue, luminance, fullBleed);
                 var background = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
@@ -123,9 +132,9 @@ internal static class MacIconStyler
                 dc.DrawGeometry(background, null, tileGeometry);
 
                 dc.PushClip(tileGeometry);
-                var target = fullBleed
+                var target = fullBleed && !explicitLook
                     ? tile
-                    : FitCentered(crop.Width, crop.Height, TileSize * 0.68);
+                    : FitCentered(crop.Width, crop.Height, TileSize * (explicitLook ? 0.70 : 0.68));
                 dc.DrawImage(icon, target);
                 DrawGlass(dc, tileGeometry);
                 dc.Pop();
@@ -481,6 +490,39 @@ internal static class MacIconStyler
         dc.DrawLine(crease, new Point(center.X - radius * 0.2, center.Y - radius * 0.6), new Point(center.X - radius * 0.42, center.Y + radius * 0.2));
         dc.DrawLine(crease, new Point(center.X + radius * 0.35, center.Y - radius * 0.45), new Point(center.X + radius * 0.1, center.Y + radius * 0.3));
         dc.Pop();
+    }
+
+    private static (Color Top, Color Bottom) LookColors(
+        string mode,
+        double red,
+        double green,
+        double blue,
+        double luminance)
+    {
+        if (mode == "white")
+        {
+            return (Color.FromRgb(0xFB, 0xFC, 0xFF), Color.FromRgb(0xDF, 0xE4, 0xEE));
+        }
+
+        if (mode == "dark")
+        {
+            return (Color.FromRgb(0x4B, 0x52, 0x61), Color.FromRgb(0x24, 0x28, 0x32));
+        }
+
+        // "brand": a saturated tile based on the icon's dominant colour; white/very dark glyphs
+        // fall back to a clean blue tile so they stay legible.
+        var average = Color.FromRgb((byte)red, (byte)green, (byte)blue);
+        var max = Math.Max(red, Math.Max(green, blue));
+        var min = Math.Min(red, Math.Min(green, blue));
+        var saturation = max <= 0 ? 0 : (max - min) / max;
+        if (luminance > 0.82 || luminance < 0.14 || saturation < 0.12)
+        {
+            return (Color.FromRgb(0x4F, 0x9B, 0xFF), Color.FromRgb(0x1D, 0x5F, 0xD8));
+        }
+
+        return (
+            Mix(Color.FromRgb(0xFF, 0xFF, 0xFF), average, 0.28),
+            Mix(Color.FromRgb(0x00, 0x00, 0x00), average, 0.62));
     }
 
     private static (Color Top, Color Bottom) TileColors(

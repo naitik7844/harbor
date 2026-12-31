@@ -13,6 +13,9 @@ public sealed record PinnedApp
     public string? IconPath { get; init; }
     public int IconIndex { get; init; }
 
+    /// <summary>Per-pin icon look: "" (automatic), "white", "dark", "brand" or "original".</summary>
+    public string IconLook { get; init; } = "";
+
     /// <summary>Normalized key used to match running windows to this pin.</summary>
     [JsonIgnore]
     public string MatchKey

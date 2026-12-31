@@ -103,6 +103,30 @@ public sealed class DockSettings
     public double InfluenceRadiusMultiplier { get; set; } = 2.2;
     public bool HideOnFullscreen { get; set; } = true;
 
+    /// <summary>Screen edge the Dock hugs: "bottom" (default), "left" or "right".</summary>
+    public string Position { get; set; } = "bottom";
+
+    /// <summary>Hide the Dock off-screen until the pointer reaches its screen edge (or, with Smart Hide, until a window covers it).</summary>
+    public bool AutoHide { get; set; }
+
+    /// <summary>With AutoHide on, keep the Dock visible unless a visible window actually overlaps it.</summary>
+    public bool SmartHide { get; set; } = true;
+
+    /// <summary>Show a separate Dock tile for every minimized window, next to the Recycle Bin.</summary>
+    public bool ShowMinimizedWindows { get; set; }
+
+    /// <summary>Clicking a pinned folder opens its contents as a stack menu instead of a File Explorer window.</summary>
+    public bool EnableStacks { get; set; } = true;
+
+    /// <summary>Draw unread-count badges parsed from window titles on Dock icons.</summary>
+    public bool ShowBadges { get; set; } = true;
+
+    /// <summary>Draw the running-app indicator dots beneath (or beside) Dock icons.</summary>
+    public bool ShowDots { get; set; } = true;
+
+    /// <summary>Play the macOS-style hop when launching an app from the Dock.</summary>
+    public bool BounceOnLaunch { get; set; } = true;
+
     /// <summary>
     /// Minimum glass-pill width in DIPs. When the configured icons are narrower, their spacing
     /// opens up gently (capped) so the Dock keeps a long, professional silhouette. 0 fits content.
@@ -143,6 +167,7 @@ public sealed class DockSettings
         BottomMargin = Math.Clamp(BottomMargin, 0, 80);
         InfluenceRadiusMultiplier = Math.Clamp(InfluenceRadiusMultiplier, 0.5, 5);
         MinWidth = Math.Clamp(MinWidth, 0, 1600);
+        Position = DockPlacementInfo.Format(DockPlacementInfo.Parse(Position));
     }
 }
 

@@ -71,6 +71,38 @@ internal sealed class DockPreviewWindow : Window
         double anchorTopY,
         Rect workArea)
     {
+        var colors = BuildContent(appIcon, windows, palette);
+        var maxLeft = Math.Max(workArea.Left + ScreenEdge, workArea.Right - Width - ScreenEdge);
+        Left = Math.Clamp(anchorCenterX - Width / 2.0, workArea.Left + ScreenEdge, maxLeft);
+        var top = anchorTopY - Height - DockGap;
+        Top = Math.Clamp(top, workArea.Top + ScreenEdge, Math.Max(workArea.Top + ScreenEdge, workArea.Bottom - Height - ScreenEdge));
+        Reveal(colors);
+    }
+
+    /// <summary>Shows the preview cards beside a left/right Dock, vertically centred on the icon.</summary>
+    public void ShowForSide(
+        ImageSource? appIcon,
+        IReadOnlyList<WindowInfo> windows,
+        ThemePalette palette,
+        bool leftDock,
+        double anchorCenterY,
+        double anchorEdgeX,
+        Rect workArea)
+    {
+        var colors = BuildContent(appIcon, windows, palette);
+        var maxLeft = Math.Max(workArea.Left + ScreenEdge, workArea.Right - Width - ScreenEdge);
+        var left = leftDock ? anchorEdgeX + DockGap : anchorEdgeX - Width - DockGap;
+        Left = Math.Clamp(left, workArea.Left + ScreenEdge, maxLeft);
+        var top = anchorCenterY - Height / 2.0;
+        Top = Math.Clamp(top, workArea.Top + ScreenEdge, Math.Max(workArea.Top + ScreenEdge, workArea.Bottom - Height - ScreenEdge));
+        Reveal(colors);
+    }
+
+    private PreviewColors BuildContent(
+        ImageSource? appIcon,
+        IReadOnlyList<WindowInfo> windows,
+        ThemePalette palette)
+    {
         UnregisterThumbnails();
         _cards.Clear();
 
@@ -107,12 +139,11 @@ internal sealed class DockPreviewWindow : Window
         Width = Math.Max(1, Math.Ceiling(desired.Width));
         Height = Math.Max(1, Math.Ceiling(desired.Height));
         Content = root;
+        return colors;
+    }
 
-        var maxLeft = Math.Max(workArea.Left + ScreenEdge, workArea.Right - Width - ScreenEdge);
-        Left = Math.Clamp(anchorCenterX - Width / 2.0, workArea.Left + ScreenEdge, maxLeft);
-        var top = anchorTopY - Height - DockGap;
-        Top = Math.Clamp(top, workArea.Top + ScreenEdge, Math.Max(workArea.Top + ScreenEdge, workArea.Bottom - Height - ScreenEdge));
-
+    private void Reveal(PreviewColors colors)
+    {
         if (!IsVisible)
         {
             Show();
