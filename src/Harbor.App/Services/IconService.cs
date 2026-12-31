@@ -17,7 +17,7 @@ public sealed class IconService
     private static BitmapSource? _resourceMonitorIcon;
     private static BitmapSource? _harborIcon;
 
-    public BitmapSource? Get(string? path, int index = 0, string? look = null)
+    public BitmapSource? Get(string? path, int index = 0, string? look = null, string? name = null)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -26,7 +26,7 @@ public sealed class IconService
 
         var expanded = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
         var normalizedLook = NormalizeLook(look);
-        var key = expanded + "#" + index.ToString() + "#" + normalizedLook;
+        var key = expanded + "#" + index.ToString() + "#" + normalizedLook + "#" + (name ?? "");
         if (_cache.TryGetValue(key, out var cached))
         {
             return cached;
@@ -35,7 +35,7 @@ public sealed class IconService
         var icon = Load(expanded, index);
         if (icon is not null && normalizedLook != "original")
         {
-            icon = MacIconStyler.Style(icon, normalizedLook.Length == 0 ? null : normalizedLook);
+            icon = WhiteSurIconRenderer.Style(icon, normalizedLook.Length == 0 ? null : normalizedLook, name);
         }
 
         _cache[key] = icon;
@@ -60,19 +60,6 @@ public sealed class IconService
     public ImageSource Resolve(string? iconPath, int iconIndex, string? targetPath, string fallbackName, string? look = null)
     {
         var normalizedLook = NormalizeLook(look);
-        if (normalizedLook.Length > 0)
-        {
-            // A per-pin icon look always starts from the app's real shell icon, even when the app
-            // is in the bundled Mac pack, so "Original" really shows the Windows icon and the tile
-            // looks are applied to the source artwork.
-            var custom = Get(iconPath, iconIndex, normalizedLook)
-                ?? Get(targetPath, 0, normalizedLook);
-            if (custom is not null)
-            {
-                return custom;
-            }
-        }
-
         if (MacIconCatalog.IsFinder(fallbackName, targetPath, iconPath))
         {
             return GetFinderIcon();
@@ -89,17 +76,23 @@ public sealed class IconService
             return _resourceMonitorIcon;
         }
 
-        // Prefer the bundled Mac icon pack; anything outside the pack is wrapped in the
-        // same Big Sur tile treatment by Get().
+        // Like upstream Harbor, style every app's real shell icon with the WhiteSur renderer so
+        // all icons share the same squircle/tile look. The bundled Big Sur pack stays as a
+        // fallback when Windows cannot return an icon for the entry.
+        var rendered = Get(iconPath, iconIndex, normalizedLook, fallbackName)
+            ?? Get(targetPath, 0, normalizedLook, fallbackName);
+        if (rendered is not null)
+        {
+            return rendered;
+        }
+
         var macIcon = MacIconCatalog.Resolve(fallbackName, targetPath, iconPath);
         if (macIcon is not null)
         {
             return macIcon;
         }
 
-        return (ImageSource?)Get(iconPath, iconIndex)
-            ?? Get(targetPath)
-            ?? LetterTile(fallbackName);
+        return LetterTile(fallbackName);
     }
 
     /// <summary>macOS-style Finder face used for the Dock's built-in Finder entry.</summary>
@@ -122,7 +115,7 @@ public sealed class IconService
         if (_harborIcon is null)
         {
             var exePath = Environment.ProcessPath;
-            _harborIcon = (exePath is not null ? Get(exePath) : null) ?? LetterTile("Harbor");
+            _harborIcon = (exePath is not null ? Get(exePath, 0, null, "Harbor") : null) ?? LetterTile("Harbor");
         }
 
         return _harborIcon;

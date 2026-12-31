@@ -946,8 +946,8 @@ public partial class DockWindow : Window, IDisposable
 
         // Folder and file pins always use the real shell artwork for that path (wrapped in the
         // shared tile treatment unless the pin asks for "original").
-        var icon = _icons.Get(pin.IconPath, pin.IconIndex, pin.IconLook)
-            ?? _icons.Get(pin.TargetPath, 0, pin.IconLook)
+        var icon = _icons.Get(pin.IconPath, pin.IconIndex, pin.IconLook, pin.Name)
+            ?? _icons.Get(pin.TargetPath, 0, pin.IconLook, pin.Name)
             ?? _icons.Resolve(pin.IconPath, pin.IconIndex, pin.TargetPath, pin.Name, pin.IconLook);
         return icon;
     }
