@@ -15,6 +15,7 @@ public sealed class IconService
     private static BitmapSource? _finderIcon;
     private static BitmapSource? _launcherIcon;
     private static BitmapSource? _resourceMonitorIcon;
+    private static BitmapSource? _settingsIcon;
     private static BitmapSource? _harborIcon;
 
     public BitmapSource? Get(string? path, int index = 0, string? look = null, string? name = null)
@@ -74,6 +75,12 @@ public sealed class IconService
         {
             _resourceMonitorIcon ??= MacIconStyler.CreateResourceMonitorIcon();
             return _resourceMonitorIcon;
+        }
+
+        if (MacIconCatalog.IsSettings(fallbackName, targetPath, iconPath) && normalizedLook != "original")
+        {
+            _settingsIcon ??= MacIconStyler.CreateSettingsIcon();
+            return _settingsIcon;
         }
 
         // Automatic (Big Sur) prefers the bundled macOS Big Sur icon pack so well-known apps

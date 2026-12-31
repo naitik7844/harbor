@@ -177,6 +177,113 @@ internal static class MacIconStyler
         return bitmap;
     }
 
+    /// <summary>macOS-style System Settings icon: a silver gear on a graphite squircle.</summary>
+    public static BitmapSource CreateSettingsIcon()
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            DrawShadow(dc);
+
+            var tile = new Rect(TileLeft, TileTop, TileSize, TileSize);
+            var tileGeometry = new RectangleGeometry(tile, TileRadius, TileRadius);
+            var background = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0.25, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromRgb(0x8B, 0x91, 0x9B), 0),
+                    new GradientStop(Color.FromRgb(0x69, 0x6F, 0x79), 0.48),
+                    new GradientStop(Color.FromRgb(0x48, 0x4C, 0x54), 1),
+                },
+            };
+            background.Freeze();
+            dc.DrawGeometry(background, null, tileGeometry);
+
+            dc.PushClip(tileGeometry);
+            DrawGlass(dc, tileGeometry);
+            dc.Pop();
+
+            var center = new Point(TileLeft + (TileSize / 2), TileTop + (TileSize / 2));
+            var gear = BuildGearGeometry(center, outerRadius: 66, rootRadius: 54, holeRadius: 21, teeth: 12);
+
+            dc.PushTransform(new TranslateTransform(0.5, 3.5));
+            dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(0x60, 0, 0, 0)), null, gear);
+            dc.Pop();
+
+            var gearBrush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0.2, 0),
+                EndPoint = new Point(0.8, 1),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromRgb(0xFA, 0xFB, 0xFD), 0),
+                    new GradientStop(Color.FromRgb(0xDC, 0xE0, 0xE6), 0.48),
+                    new GradientStop(Color.FromRgb(0xA6, 0xAD, 0xB8), 1),
+                },
+            };
+            gearBrush.Freeze();
+            var gearBorder = new Pen(new SolidColorBrush(Color.FromArgb(0x45, 0x27, 0x2B, 0x31)), 1.2);
+            gearBorder.Freeze();
+            dc.DrawGeometry(gearBrush, gearBorder, gear);
+
+            var hubRing = new Pen(new SolidColorBrush(Color.FromArgb(0x55, 0x3B, 0x40, 0x48)), 3.0);
+            hubRing.Freeze();
+            dc.DrawEllipse(null, hubRing, center, 28, 28);
+
+            var border = new Pen(new SolidColorBrush(Color.FromArgb(0x72, 255, 255, 255)), 1.35);
+            border.Freeze();
+            dc.DrawRoundedRectangle(
+                null,
+                border,
+                new Rect(TileLeft + 0.8, TileTop + 0.8, TileSize - 1.6, TileSize - 1.6),
+                TileRadius - 0.8,
+                TileRadius - 0.8);
+        }
+
+        var bitmap = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32);
+        RenderOptions.SetBitmapScalingMode(bitmap, BitmapScalingMode.HighQuality);
+        bitmap.Render(visual);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private static Geometry BuildGearGeometry(Point center, double outerRadius, double rootRadius, double holeRadius, int teeth)
+    {
+        var points = new List<Point>(teeth * 6);
+        var step = Math.PI * 2 / teeth;
+        for (var i = 0; i < teeth; i++)
+        {
+            var baseAngle = (-Math.PI / 2) + (i * step);
+            points.Add(Polar(center, rootRadius, baseAngle - (step * 0.50)));
+            points.Add(Polar(center, rootRadius, baseAngle - (step * 0.28)));
+            points.Add(Polar(center, outerRadius, baseAngle - (step * 0.20)));
+            points.Add(Polar(center, outerRadius, baseAngle + (step * 0.20)));
+            points.Add(Polar(center, rootRadius, baseAngle + (step * 0.28)));
+            points.Add(Polar(center, rootRadius, baseAngle + (step * 0.50)));
+        }
+
+        var outline = new StreamGeometry();
+        using (var ctx = outline.Open())
+        {
+            ctx.BeginFigure(points[0], isFilled: true, isClosed: true);
+            for (var i = 1; i < points.Count; i++)
+            {
+                ctx.LineTo(points[i], isStroked: true, isSmoothJoin: true);
+            }
+        }
+
+        outline.Freeze();
+        var hole = new EllipseGeometry(center, holeRadius, holeRadius);
+        var gear = new CombinedGeometry(GeometryCombineMode.Exclude, outline, hole);
+        gear.Freeze();
+        return gear;
+    }
+
+    private static Point Polar(Point center, double radius, double angle)
+        => new(center.X + (Math.Cos(angle) * radius), center.Y + (Math.Sin(angle) * radius));
+
     /// <summary>A Big Sur-style translucent wire-mesh Trash can for the right end of the Dock.</summary>
     public static BitmapSource CreateTrashIcon(bool full)
     {

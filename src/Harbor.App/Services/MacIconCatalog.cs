@@ -87,6 +87,23 @@ internal static class MacIconCatalog
         => !string.IsNullOrWhiteSpace(name)
            && name.Trim().Equals("Resource Monitor", StringComparison.OrdinalIgnoreCase);
 
+    public static bool IsSettings(string? name, string? targetPath, string? iconPath)
+    {
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            var trimmed = name.Trim();
+            if (trimmed.Equals("Settings", StringComparison.OrdinalIgnoreCase)
+                || trimmed.Equals("System Settings", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return FileNameEquals(targetPath, "SystemSettings.exe")
+               || FileNameEquals(iconPath, "SystemSettings.exe")
+               || (targetPath?.Trim().StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase) ?? false);
+    }
+
     public static bool IsFinder(string? name, string? targetPath, string? iconPath)
     {
         if (!string.IsNullOrWhiteSpace(name)
