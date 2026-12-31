@@ -118,6 +118,32 @@ public static class DesktopIconLayout
         return cells;
     }
 
+    /// <summary>
+    /// Snaps a free drag position to the nearest valid desktop cell inside the work area. The
+    /// result obeys the same bounds as <see cref="Plan"/> so a dropped icon never lands under the
+    /// top bar, below the work area, or outside the screen.
+    /// </summary>
+    public static IconCell SnapToCell(
+        GridRect workArea,
+        int anchorX,
+        int anchorY,
+        int spacingX,
+        int spacingY,
+        int x,
+        int y)
+    {
+        if (spacingX <= 0 || spacingY <= 0)
+        {
+            return new IconCell(anchorX, anchorY);
+        }
+
+        var maxColumn = Math.Max(0, (workArea.Right - anchorX - (spacingX / 2)) / spacingX);
+        var maxRow = Math.Max(0, (workArea.Bottom - anchorY - spacingY) / spacingY);
+        var column = Math.Clamp((int)Math.Round((x - anchorX) / (double)spacingX), 0, maxColumn);
+        var row = Math.Clamp((int)Math.Round((y - anchorY) / (double)spacingY), 0, maxRow);
+        return new IconCell(anchorX + (column * spacingX), anchorY + (row * spacingY));
+    }
+
     private static bool IntersectsAny(GridRect cell, IReadOnlyList<GridRect>? reserved)
     {
         if (reserved is null)

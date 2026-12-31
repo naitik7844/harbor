@@ -110,6 +110,15 @@ public class DesktopIconLayoutTests
     }
 
     [Fact]
+    public void SnapToCell_snaps_to_the_nearest_grid_cell_inside_the_work_area()
+    {
+        Assert.Equal(new IconCell(217, 142), DesktopIconLayout.SnapToCell(WorkArea, 27, 40, 95, 102, 170, 185));
+        // A drop in the empty area under the Dock-free work area clamps to the nearest valid row.
+        Assert.Equal(new IconCell(27, 40), DesktopIconLayout.SnapToCell(WorkArea, 27, 40, 95, 102, -500, -500));
+        Assert.Equal(new IconCell(1832, 958), DesktopIconLayout.SnapToCell(WorkArea, 27, 40, 95, 102, 9999, 9999));
+    }
+
+    [Fact]
     public void Plan_returns_only_the_cells_that_fit()
     {
         var tiny = new GridRect(0, 0, 190, 212);

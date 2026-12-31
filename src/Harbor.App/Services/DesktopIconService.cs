@@ -10,6 +10,21 @@ public sealed record DesktopIconTidyResult(bool Success, int Total, int Placed, 
 
 public sealed record DesktopIconRestoreResult(bool Success, int Total, int Restored, string? Error);
 
+/// <summary>One live desktop icon: its shell identity (path or ::{CLSID}), label and grid cell origin.</summary>
+public sealed record DesktopIconInfo(string Id, string Name, int X, int Y);
+
+/// <summary>
+/// A consistent snapshot of the desktop icon view: items, grid spacing, resolved grid anchor and
+/// the primary work area, all in physical pixels. Used by the macOS-style desktop icon overlay.
+/// </summary>
+public sealed record DesktopIconViewSnapshot(
+    IReadOnlyList<DesktopIconInfo> Items,
+    int SpacingX,
+    int SpacingY,
+    int AnchorX,
+    int AnchorY,
+    GridRect WorkArea);
+
 /// <summary>
 /// Arranges the Windows desktop icons on the shell's own grid without touching any file: the icons
 /// are read and moved through the live desktop view's documented IFolderView interface (the same
@@ -269,6 +284,114 @@ public sealed class DesktopIconService
             {
                 Log.Warn("Could not restore the desktop icon layout", ex);
                 return new DesktopIconRestoreResult(false, items?.Count ?? 0, 0, ex.Message);
+            }
+            finally
+            {
+                FreeItems(items);
+                Release(view);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reads the live desktop items, their grid spacing and the work area without moving or
+    /// touching anything. Returns null when Explorer's desktop view is unavailable.
+    /// </summary>
+    public DesktopIconViewSnapshot? ReadSnapshot()
+    {
+        lock (_gate)
+        {
+            IShellView? view = null;
+            List<DesktopItem>? items = null;
+            try
+            {
+                if (!ShellMenuNative.TryGetDesktopShellView(out view) || view is null)
+                {
+                    return null;
+                }
+
+                if (view is not IFolderView folderView)
+                {
+                    return null;
+                }
+
+                var spacing = ReadSpacing(folderView, view);
+                items = ReadItems(folderView);
+                var workRect = NativeMethods.GetPrimaryMonitorWorkArea();
+                var work = new GridRect(workRect.Left, workRect.Top, workRect.Right, workRect.Bottom);
+                var (anchorX, anchorY) = DesktopIconLayout.ResolveAnchor(
+                    work,
+                    spacing.X,
+                    spacing.Y,
+                    items.Count > 0 ? items.Min(i => i.X) : null,
+                    items.Count > 0 ? items.Min(i => i.Y) : null);
+                var snapshotItems = items
+                    .Select(i => new DesktopIconInfo(i.Id, i.Name, i.X, i.Y))
+                    .ToList();
+                return new DesktopIconViewSnapshot(snapshotItems, spacing.X, spacing.Y, anchorX, anchorY, work);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Could not read the desktop icon layout", ex);
+                return null;
+            }
+            finally
+            {
+                FreeItems(items);
+                Release(view);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Moves one icon to a physical pixel position on the shell grid (used after a desktop drag).
+    /// Other icons keep their places; the shell snaps the target position and the move is verified.
+    /// </summary>
+    public bool MoveIcon(string id, int x, int y)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            IShellView? view = null;
+            List<DesktopItem>? items = null;
+            try
+            {
+                if (!ShellMenuNative.TryGetDesktopShellView(out view)
+                    || view is null
+                    || view is not IFolderView folderView)
+                {
+                    return false;
+                }
+
+                items = ReadItems(folderView);
+                var item = items.FirstOrDefault(i => i.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
+                    ?? items.FirstOrDefault(i => i.Name.Equals(id, StringComparison.OrdinalIgnoreCase));
+                if (item is null)
+                {
+                    return false;
+                }
+
+                if (item.X == x && item.Y == y)
+                {
+                    return true;
+                }
+
+                var move = new MoveRequest(item, new IconCell(x, y));
+                if (!MoveBatches(folderView, [move]))
+                {
+                    return false;
+                }
+
+                return WaitForOffGrid(folderView, [move]) == 0;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Could not move a desktop icon", ex);
+                return false;
             }
             finally
             {

@@ -32,6 +32,7 @@ public partial class App : Application
     private MenuBar.TrafficLightsWindow? _trafficLights;
     private TrayIconService? _tray;
     private DesktopIconService? _desktopIcons;
+    private DesktopIconOverlayWindow? _desktopOverlay;
     private DispatcherTimer? _desktopTidyTimer;
     private DispatcherTimer? _dockRefreshTimer;
     private int _desktopIconBusy;
@@ -228,6 +229,8 @@ public partial class App : Application
             // Tidy the desktop icons shortly after startup, once the bar's AppBar band and the Dock
             // have their final size, so the layout is planned against the real work area and Dock.
             _desktopIcons = new DesktopIconService();
+            _desktopOverlay = new DesktopIconOverlayWindow(_desktopIcons);
+            _desktopOverlay.Show();
             _desktopTidyTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
                 Interval = TimeSpan.FromMilliseconds(1500),
@@ -625,6 +628,7 @@ public partial class App : Application
             finally
             {
                 Interlocked.Exchange(ref _desktopIconBusy, 0);
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => _desktopOverlay?.RequestRefresh()));
             }
         })
         {
@@ -710,6 +714,7 @@ public partial class App : Application
     {
         // Windows is signing out or shutting down: put the user's taskbar and appearance setup
         // back before the process goes away, even if the normal WPF exit path is cut short.
+        DesktopIconOverlayWindow.RestoreNativeDesktopIcons();
         TryRestoreTaskbar();
         TryRestoreAppearance();
     }
@@ -718,6 +723,7 @@ public partial class App : Application
     {
         // Last-chance recovery for an unhandled exception or Environment.Exit: runs after OnExit
         // too, where Restore is a no-op because the watchdog is stopped and the backup removed.
+        DesktopIconOverlayWindow.RestoreNativeDesktopIcons();
         TryRestoreTaskbar();
         TryRestoreAppearance();
     }
@@ -725,6 +731,7 @@ public partial class App : Application
     private void OnUnhandledException(object? sender, UnhandledExceptionEventArgs e)
     {
         // A crashing process may or may not run ProcessExit; try both restores immediately.
+        DesktopIconOverlayWindow.RestoreNativeDesktopIcons();
         TryRestoreTaskbar();
         TryRestoreAppearance();
     }
@@ -775,6 +782,9 @@ public partial class App : Application
         // Restore Windows state before tearing down UI windows and before unhooking the
         // last-chance handlers: if any cleanup step throws, the taskbar/appearance are already
         // restored, and ProcessExit/UnhandledException can still retry if a restore failed.
+        _desktopOverlay?.Dispose();
+        _desktopOverlay = null;
+        DesktopIconOverlayWindow.RestoreNativeDesktopIcons();
         TryRestoreTaskbar();
         TryRestoreAppearance();
 
