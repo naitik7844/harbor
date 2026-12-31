@@ -1,8 +1,11 @@
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using Harbor.App.Services;
 
 namespace Harbor.App.Controls;
@@ -29,9 +32,23 @@ internal sealed class DesktopIconTile : FrameworkElement
         FontWeights.SemiBold,
         FontStretches.Normal);
 
+    private static readonly Typeface BadgeTypeface = new(
+        new FontFamily("Segoe UI Variable Display, Segoe UI, Arial"),
+        FontStyles.Normal,
+        FontWeights.Bold,
+        FontStretches.Normal);
+
     private static readonly Brush LabelBrush = Frozen(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFF));
-    private static readonly Brush LabelShadowBrush = Frozen(Color.FromArgb(0xC0, 0x05, 0x0A, 0x12));
-    private static readonly Pen LabelShadowPen = FrozenPen(Frozen(Color.FromArgb(0x58, 0x05, 0x0A, 0x12)), 1.6);
+    private static readonly Brush LabelShadowBrush = Frozen(Color.FromArgb(0xEC, 0x03, 0x06, 0x0C));
+    private static readonly Pen LabelShadowPen = FrozenPen(Frozen(Color.FromArgb(0xAE, 0x03, 0x06, 0x0C)), 1.5);
+
+    private static readonly Brush BadgeFillBrush = Gradient(
+        (0, Color.FromRgb(0x5E, 0x9D, 0xFF)),
+        (0.52, Color.FromRgb(0x3B, 0x7C, 0xF6)),
+        (1, Color.FromRgb(0x22, 0x56, 0xDB)));
+    private static readonly Pen BadgeEdgePen = FrozenPen(Frozen(Color.FromArgb(0x38, 0x0B, 0x2A, 0x66)), 0.7);
+    private static readonly Brush BadgeShadowBrush = Frozen(Color.FromArgb(0x48, 0, 0, 0));
+    private static readonly Brush BadgeShadowFaint = Frozen(Color.FromArgb(0x24, 0, 0, 0));
 
     private static readonly Brush SelectionFill = Frozen(Color.FromArgb(0x34, 0x3B, 0x82, 0xF6));
     private static readonly Pen SelectionPen = FrozenPen(Frozen(Color.FromArgb(0xC0, 0x9C, 0xC8, 0xFF)), 1.15);
@@ -135,7 +152,10 @@ internal sealed class DesktopIconTile : FrameworkElement
     private static readonly Geometry ComputerStand = ParsePath("M26.5 43 H37.5 L39.5 51 H24.5 Z");
 
     private readonly ScaleTransform _hoverScale = new(1, 1);
+    private readonly ToolTip _nameToolTip;
+    private readonly TextBlock _toolTipText;
     private DesktopIconVisual _visual = new(DesktopIconKind.Fallback);
+    private string? _profileBadge;
     private bool _selected;
 
     public string ItemId { get; private set; } = "";
@@ -154,6 +174,48 @@ internal sealed class DesktopIconTile : FrameworkElement
         RenderTransformOrigin = new Point(0.5, 0.34);
         RenderTransform = _hoverScale;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+
+        _toolTipText = new TextBlock
+        {
+            Foreground = Brushes.White,
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI, Arial"),
+            FontSize = 11.5,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            MaxWidth = 280,
+        };
+        var tipShadow = new DropShadowEffect
+        {
+            BlurRadius = 9,
+            ShadowDepth = 2,
+            Opacity = 0.42,
+            Color = Colors.Black,
+        };
+        tipShadow.Freeze();
+        _nameToolTip = new ToolTip
+        {
+            Content = new Border
+            {
+                Background = Frozen(Color.FromArgb(0xF0, 0x12, 0x16, 0x21)),
+                BorderBrush = Frozen(Color.FromArgb(0x48, 0xFF, 0xFF, 0xFF)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 4, 8, 5),
+                Child = _toolTipText,
+                Effect = tipShadow,
+            },
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            HasDropShadow = false,
+            Placement = PlacementMode.Bottom,
+            VerticalOffset = 4,
+            IsHitTestVisible = false,
+        };
+        ToolTip = _nameToolTip;
+        ToolTipService.SetInitialShowDelay(this, 350);
+        ToolTipService.SetBetweenShowDelay(this, 100);
+        ToolTipService.SetShowDuration(this, 60000);
     }
 
     public void Configure(string id, string name, DesktopIconVisual visual, double cellWidth, double cellHeight)
@@ -164,6 +226,8 @@ internal sealed class DesktopIconTile : FrameworkElement
         ItemId = id;
         ItemName = name;
         _visual = visual;
+        _profileBadge = ProfileBadgeLabel(name);
+        _toolTipText.Text = name;
 
         if (double.IsNaN(Width) || Math.Abs(Width - cellWidth) > 0.01)
         {
@@ -241,6 +305,11 @@ internal sealed class DesktopIconTile : FrameworkElement
             default:
                 DrawFallback(dc, box);
                 break;
+        }
+
+        if (_profileBadge is not null)
+        {
+            DrawProfileBadge(dc, box, _profileBadge);
         }
 
         DrawLabel(dc, width, height);
@@ -534,12 +603,71 @@ internal sealed class DesktopIconTile : FrameworkElement
 
         dc.PushClip(new RectangleGeometry(new Rect(0, labelTop, width, labelHeight)));
 
-        // Subtle soft shadow so labels stay readable on any wallpaper without a heavy outline.
-        dc.PushTransform(new TranslateTransform(0, 1.1));
-        dc.DrawGeometry(LabelShadowBrush, LabelShadowPen, textGeometry);
+        // Tight dark contour plus a short downward shadow keeps white labels readable over bright
+        // wallpaper without drawing any kind of solid box behind the text.
+        dc.DrawGeometry(null, LabelShadowPen, textGeometry);
+        dc.PushTransform(new TranslateTransform(0, 1.15));
+        dc.DrawGeometry(LabelShadowBrush, null, textGeometry);
         dc.Pop();
         dc.DrawGeometry(LabelBrush, null, textGeometry);
         dc.Pop();
+    }
+
+    private void DrawProfileBadge(DrawingContext dc, Rect box, string label)
+    {
+        var radius = Math.Clamp(box.Width * 0.155, 6.5, 9.0);
+        var center = new Point(
+            box.Right - (radius * 1.02),
+            box.Bottom - (radius * 1.08));
+
+        // Soft shadow, white rim, then a compact blue profile disc.
+        dc.DrawEllipse(BadgeShadowFaint, null, new Point(center.X, center.Y + 1.8), radius + 0.7, radius + 0.7);
+        dc.DrawEllipse(BadgeShadowBrush, null, new Point(center.X, center.Y + 0.9), radius + 0.4, radius + 0.4);
+        dc.DrawEllipse(Brushes.White, null, center, radius, radius);
+        dc.DrawEllipse(BadgeFillBrush, BadgeEdgePen, center, radius - 1.55, radius - 1.55);
+
+        var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var text = new FormattedText(
+            label,
+            CultureInfo.InvariantCulture,
+            FlowDirection.LeftToRight,
+            BadgeTypeface,
+            radius * 1.08,
+            Brushes.White,
+            pixelsPerDip);
+        var geometry = text.BuildGeometry(new Point(0, 0));
+        var bounds = geometry.Bounds;
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        dc.PushTransform(new TranslateTransform(
+            center.X - (bounds.Width / 2.0) - bounds.X,
+            center.Y - (bounds.Height / 2.0) - bounds.Y));
+        dc.DrawGeometry(Brushes.White, null, geometry);
+        dc.Pop();
+    }
+
+    private static string? ProfileBadgeLabel(string name)
+    {
+        const string suffix = " - Chrome";
+        if (name.Length <= suffix.Length
+            || !name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var prefix = name[..^suffix.Length].Trim();
+        foreach (var ch in prefix)
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                return char.ToUpperInvariant(ch).ToString();
+            }
+        }
+
+        return null;
     }
 
     protected override void OnMouseEnter(MouseEventArgs e)
