@@ -177,7 +177,10 @@ internal static class MacIconStyler
         return bitmap;
     }
 
-    /// <summary>macOS-style System Settings icon: a silver gear on a graphite squircle.</summary>
+    /// <summary>
+    /// macOS Ventura/Sonoma-style System Settings icon: a light silver squircle holding a dark
+    /// plate with two toothed metal rings joined by three spokes.
+    /// </summary>
     public static BitmapSource CreateSettingsIcon()
     {
         var visual = new DrawingVisual();
@@ -189,57 +192,114 @@ internal static class MacIconStyler
             var tileGeometry = new RectangleGeometry(tile, TileRadius, TileRadius);
             var background = new LinearGradientBrush
             {
-                StartPoint = new Point(0, 0),
-                EndPoint = new Point(0.25, 1),
+                StartPoint = new Point(0.1, 0),
+                EndPoint = new Point(0.9, 1),
                 GradientStops =
                 {
-                    new GradientStop(Color.FromRgb(0x8B, 0x91, 0x9B), 0),
-                    new GradientStop(Color.FromRgb(0x69, 0x6F, 0x79), 0.48),
-                    new GradientStop(Color.FromRgb(0x48, 0x4C, 0x54), 1),
+                    new GradientStop(Color.FromRgb(0xE8, 0xEA, 0xED), 0),
+                    new GradientStop(Color.FromRgb(0xD3, 0xD7, 0xDC), 0.48),
+                    new GradientStop(Color.FromRgb(0xB1, 0xB7, 0xBF), 1),
                 },
             };
             background.Freeze();
             dc.DrawGeometry(background, null, tileGeometry);
 
-            dc.PushClip(tileGeometry);
-            DrawGlass(dc, tileGeometry);
-            dc.Pop();
-
             var center = new Point(TileLeft + (TileSize / 2), TileTop + (TileSize / 2));
-            var gear = BuildGearGeometry(center, outerRadius: 66, rootRadius: 54, holeRadius: 21, teeth: 12);
 
-            dc.PushTransform(new TranslateTransform(0.5, 3.5));
-            dc.DrawGeometry(new SolidColorBrush(Color.FromArgb(0x60, 0, 0, 0)), null, gear);
-            dc.Pop();
-
-            var gearBrush = new LinearGradientBrush
+            // Dark recessed plate.
+            var plate = new LinearGradientBrush
             {
                 StartPoint = new Point(0.2, 0),
                 EndPoint = new Point(0.8, 1),
                 GradientStops =
                 {
-                    new GradientStop(Color.FromRgb(0xFA, 0xFB, 0xFD), 0),
-                    new GradientStop(Color.FromRgb(0xDC, 0xE0, 0xE6), 0.48),
-                    new GradientStop(Color.FromRgb(0xA6, 0xAD, 0xB8), 1),
+                    new GradientStop(Color.FromRgb(0x56, 0x59, 0x5D), 0),
+                    new GradientStop(Color.FromRgb(0x44, 0x47, 0x4B), 0.48),
+                    new GradientStop(Color.FromRgb(0x35, 0x37, 0x3A), 1),
                 },
             };
-            gearBrush.Freeze();
-            var gearBorder = new Pen(new SolidColorBrush(Color.FromArgb(0x45, 0x27, 0x2B, 0x31)), 1.2);
-            gearBorder.Freeze();
-            dc.DrawGeometry(gearBrush, gearBorder, gear);
+            plate.Freeze();
+            var platePen = new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0x25, 0x27, 0x2A)), 1.6);
+            platePen.Freeze();
+            dc.DrawEllipse(plate, platePen, center, 89.5, 89.5);
 
-            var hubRing = new Pen(new SolidColorBrush(Color.FromArgb(0x55, 0x3B, 0x40, 0x48)), 3.0);
-            hubRing.Freeze();
-            dc.DrawEllipse(null, hubRing, center, 28, 28);
+            var plateGlow = new Pen(new SolidColorBrush(Color.FromArgb(0x2A, 0xFF, 0xFF, 0xFF)), 1.2);
+            plateGlow.Freeze();
+            dc.DrawEllipse(null, plateGlow, center, 86.8, 86.8);
 
-            var border = new Pen(new SolidColorBrush(Color.FromArgb(0x72, 255, 255, 255)), 1.35);
-            border.Freeze();
+            var outerGear = BuildGearRingGeometry(center, innerRadius: 68.5, valleyRadius: 75.5, tipRadius: 84.5, teeth: 38);
+            var innerGear = BuildInnerGearRingGeometry(center, outerRadius: 58.5, valleyRadius: 50.5, tipRadius: 42.5, teeth: 26);
+
+            var metal = new LinearGradientBrush
+            {
+                StartPoint = new Point(0.08, 0.02),
+                EndPoint = new Point(0.92, 0.98),
+                GradientStops =
+                {
+                    new GradientStop(Color.FromRgb(0xF1, 0xF3, 0xF5), 0),
+                    new GradientStop(Color.FromRgb(0xD3, 0xD7, 0xDC), 0.43),
+                    new GradientStop(Color.FromRgb(0xA6, 0xAD, 0xB6), 1),
+                },
+            };
+            metal.Freeze();
+            var metalPen = new Pen(new SolidColorBrush(Color.FromArgb(0x88, 0x4E, 0x54, 0x5C)), 1.0)
+            {
+                LineJoin = PenLineJoin.Round,
+            };
+            metalPen.Freeze();
+
+            var shadowBrush = new SolidColorBrush(Color.FromArgb(0x70, 0, 0, 0));
+            shadowBrush.Freeze();
+            var shadowPen = new Pen(shadowBrush, 10.0)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+            };
+            shadowPen.Freeze();
+
+            var spokePen = new Pen(metal, 9.2)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+            };
+            spokePen.Freeze();
+
+            var spokeAngles = new[] { 0.0, Math.PI * 2 / 3, Math.PI * 4 / 3 };
+            var spokeEnd = 73.5;
+
+            // Drop shadow for the relief mechanism.
+            dc.PushTransform(new TranslateTransform(0.4, 2.8));
+            dc.DrawGeometry(shadowBrush, null, outerGear);
+            dc.DrawGeometry(shadowBrush, null, innerGear);
+            foreach (var angle in spokeAngles)
+            {
+                dc.DrawLine(shadowPen, center, Polar(center, spokeEnd, angle));
+            }
+            dc.Pop();
+
+            // Silver rings and the three connecting spokes.
+            dc.DrawGeometry(metal, metalPen, outerGear);
+            dc.DrawGeometry(metal, metalPen, innerGear);
+            foreach (var angle in spokeAngles)
+            {
+                dc.DrawLine(spokePen, center, Polar(center, spokeEnd, angle));
+            }
+
+            // Dark centre hub with a thin metal rim.
+            var hub = new SolidColorBrush(Color.FromRgb(0x3F, 0x42, 0x46));
+            hub.Freeze();
+            var hubPen = new Pen(metal, 1.5);
+            hubPen.Freeze();
+            dc.DrawEllipse(hub, hubPen, center, 7.0, 7.0);
+
+            var tileBorder = new Pen(new SolidColorBrush(Color.FromArgb(0xD0, 0x59, 0x5F, 0x67)), 1.5);
+            tileBorder.Freeze();
             dc.DrawRoundedRectangle(
                 null,
-                border,
-                new Rect(TileLeft + 0.8, TileTop + 0.8, TileSize - 1.6, TileSize - 1.6),
-                TileRadius - 0.8,
-                TileRadius - 0.8);
+                tileBorder,
+                new Rect(TileLeft + 0.75, TileTop + 0.75, TileSize - 1.5, TileSize - 1.5),
+                TileRadius - 0.75,
+                TileRadius - 0.75);
         }
 
         var bitmap = new RenderTargetBitmap(256, 256, 96, 96, PixelFormats.Pbgra32);
@@ -249,19 +309,35 @@ internal static class MacIconStyler
         return bitmap;
     }
 
-    private static Geometry BuildGearGeometry(Point center, double outerRadius, double rootRadius, double holeRadius, int teeth)
+    private static Geometry BuildGearRingGeometry(Point center, double innerRadius, double valleyRadius, double tipRadius, int teeth)
     {
-        var points = new List<Point>(teeth * 6);
+        var outline = BuildToothedPolygon(center, valleyRadius, tipRadius, teeth);
+        var hole = new EllipseGeometry(center, innerRadius, innerRadius);
+        var ring = new CombinedGeometry(GeometryCombineMode.Exclude, outline, hole);
+        ring.Freeze();
+        return ring;
+    }
+
+    private static Geometry BuildInnerGearRingGeometry(Point center, double outerRadius, double valleyRadius, double tipRadius, int teeth)
+    {
+        var toothedHole = BuildToothedPolygon(center, valleyRadius, tipRadius, teeth);
+        var outer = new EllipseGeometry(center, outerRadius, outerRadius);
+        var ring = new CombinedGeometry(GeometryCombineMode.Exclude, outer, toothedHole);
+        ring.Freeze();
+        return ring;
+    }
+
+    private static Geometry BuildToothedPolygon(Point center, double valleyRadius, double tipRadius, int teeth)
+    {
+        var points = new List<Point>(teeth * 4);
         var step = Math.PI * 2 / teeth;
         for (var i = 0; i < teeth; i++)
         {
             var baseAngle = (-Math.PI / 2) + (i * step);
-            points.Add(Polar(center, rootRadius, baseAngle - (step * 0.50)));
-            points.Add(Polar(center, rootRadius, baseAngle - (step * 0.28)));
-            points.Add(Polar(center, outerRadius, baseAngle - (step * 0.20)));
-            points.Add(Polar(center, outerRadius, baseAngle + (step * 0.20)));
-            points.Add(Polar(center, rootRadius, baseAngle + (step * 0.28)));
-            points.Add(Polar(center, rootRadius, baseAngle + (step * 0.50)));
+            points.Add(Polar(center, valleyRadius, baseAngle - (step * 0.50)));
+            points.Add(Polar(center, tipRadius, baseAngle - (step * 0.085)));
+            points.Add(Polar(center, tipRadius, baseAngle + (step * 0.085)));
+            points.Add(Polar(center, valleyRadius, baseAngle + (step * 0.50)));
         }
 
         var outline = new StreamGeometry();
@@ -275,10 +351,7 @@ internal static class MacIconStyler
         }
 
         outline.Freeze();
-        var hole = new EllipseGeometry(center, holeRadius, holeRadius);
-        var gear = new CombinedGeometry(GeometryCombineMode.Exclude, outline, hole);
-        gear.Freeze();
-        return gear;
+        return outline;
     }
 
     private static Point Polar(Point center, double radius, double angle)
