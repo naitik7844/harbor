@@ -76,9 +76,20 @@ public sealed class IconService
             return _resourceMonitorIcon;
         }
 
-        // Like upstream Harbor, style every app's real shell icon with the WhiteSur renderer so
-        // all icons share the same squircle/tile look. The bundled Big Sur pack stays as a
-        // fallback when Windows cannot return an icon for the entry.
+        // Automatic (Big Sur) prefers the bundled macOS Big Sur icon pack so well-known apps
+        // (Chrome, Brave, Edge, VS Code, Office, etc.) keep their familiar Apple-style artwork.
+        // Explicit WhiteSur/dark/brand/original choices still style the real Windows shell icon.
+        if (normalizedLook.Length == 0)
+        {
+            var packIcon = MacIconCatalog.Resolve(fallbackName, targetPath, iconPath);
+            if (packIcon is not null)
+            {
+                return packIcon;
+            }
+        }
+
+        // Like upstream Harbor, style apps without a bundled icon using the WhiteSur renderer
+        // so everything shares the same squircle/tile look and legal provenance.
         var rendered = Get(iconPath, iconIndex, normalizedLook, fallbackName)
             ?? Get(targetPath, 0, normalizedLook, fallbackName);
         if (rendered is not null)

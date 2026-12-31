@@ -14,7 +14,6 @@ internal static class MacIconCatalog
     {
         ["chrome.exe"] = "Chrome.png",
         ["brave.exe"] = "Brave.png",
-        ["msedge.exe"] = "Edge.png",
         ["code.exe"] = "VSCode.png",
         ["studio64.exe"] = "AndroidStudio.png",
         ["githubdesktop.exe"] = "GitHub.png",
@@ -51,7 +50,8 @@ internal static class MacIconCatalog
         ("node.js command prompt", "NodeCmdPrompt.png"),
         ("amd bug report", "AmdBugReport.png"),
         ("visual studio code", "VSCode.png"),
-        ("microsoft edge", "Edge.png"),
+        // Edge's bundled asset carries an old "E" badge; WhiteSur's modern swirl on a clean
+        // tile matches the current macOS Edge icon much better.
         ("google chrome", "Chrome.png"),
         ("brave", "Brave.png"),
         ("android studio", "AndroidStudio.png"),
