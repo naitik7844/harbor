@@ -1,8 +1,9 @@
 # Third-party notices
 
 Parts of Harbor's Dock feature set (dock positions, unread badges, minimized-window tiles,
-folder stacks, drop-to-pin / drag-out unpin, Smart Hide / auto-hide and icon looks) were
-adapted from the upstream project [Hritik-sharmaa/harbor](https://github.com/Hritik-sharmaa/harbor).
+folder stacks, drop-to-pin / drag-out unpin, Smart Hide / auto-hide and icon looks) and the
+application icon assets (`Assets/harbor.ico`, `Assets/harbor.png`) were copied or adapted
+from the upstream project [Hritik-sharmaa/harbor](https://github.com/Hritik-sharmaa/harbor).
 
 ```
 MIT License

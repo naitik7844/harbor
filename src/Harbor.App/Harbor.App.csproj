@@ -14,6 +14,7 @@
   <!-- Bundled macOS-style icon replacements (MIT; see Assets/MacIcons/CREDITS.md). -->
   <ItemGroup>
     <Resource Include="Assets\MacIcons\*.png" />
+    <Resource Include="Assets\harbor.png" />
     <Content Include="Assets\MacIcons\LICENSE-*.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
