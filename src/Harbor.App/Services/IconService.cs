@@ -59,28 +59,49 @@ public sealed class IconService
 
     /// <summary>Icon for a shortcut/app entry, falling back to the target executable and a letter tile.</summary>
     public ImageSource Resolve(string? iconPath, int iconIndex, string? targetPath, string fallbackName, string? look = null)
+        => TryResolve(iconPath, iconIndex, targetPath, fallbackName, out var icon, look) && icon is not null
+            ? icon
+            : LetterTile(fallbackName);
+
+    /// <summary>
+    /// Same lookup as <see cref="Resolve"/>, but reports whether a real app icon was found instead
+    /// of silently substituting a letter tile. Used by the desktop layer so failed items can be
+    /// shown with a neutral fallback and reported.
+    /// </summary>
+    public bool TryResolve(
+        string? iconPath,
+        int iconIndex,
+        string? targetPath,
+        string fallbackName,
+        out ImageSource? icon,
+        string? look = null)
     {
+        icon = null;
         var normalizedLook = NormalizeLook(look);
         if (MacIconCatalog.IsFinder(fallbackName, targetPath, iconPath))
         {
-            return GetFinderIcon();
+            icon = GetFinderIcon();
+            return true;
         }
 
         if (MacIconCatalog.IsRestoreHarbor(fallbackName))
         {
-            return GetHarborIcon();
+            icon = GetHarborIcon();
+            return true;
         }
 
         if (MacIconCatalog.IsResourceMonitor(fallbackName))
         {
             _resourceMonitorIcon ??= MacIconStyler.CreateResourceMonitorIcon();
-            return _resourceMonitorIcon;
+            icon = _resourceMonitorIcon;
+            return true;
         }
 
         if (MacIconCatalog.IsSettings(fallbackName, targetPath, iconPath) && normalizedLook != "original")
         {
             _settingsIcon ??= MacIconStyler.CreateSettingsIcon();
-            return _settingsIcon;
+            icon = _settingsIcon;
+            return true;
         }
 
         // Automatic (Big Sur) prefers the bundled macOS Big Sur icon pack so well-known apps
@@ -91,7 +112,8 @@ public sealed class IconService
             var packIcon = MacIconCatalog.Resolve(fallbackName, targetPath, iconPath);
             if (packIcon is not null)
             {
-                return packIcon;
+                icon = packIcon;
+                return true;
             }
         }
 
@@ -101,16 +123,18 @@ public sealed class IconService
             ?? Get(targetPath, 0, normalizedLook, fallbackName);
         if (rendered is not null)
         {
-            return rendered;
+            icon = rendered;
+            return true;
         }
 
         var macIcon = MacIconCatalog.Resolve(fallbackName, targetPath, iconPath);
         if (macIcon is not null)
         {
-            return macIcon;
+            icon = macIcon;
+            return true;
         }
 
-        return LetterTile(fallbackName);
+        return false;
     }
 
     /// <summary>macOS-style Finder face used for the Dock's built-in Finder entry.</summary>

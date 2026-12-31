@@ -22,6 +22,7 @@ namespace Harbor.App;
 public sealed class DesktopIconOverlayWindow : Window, IDisposable
 {
     private readonly DesktopIconService _service;
+    private readonly DesktopIconResolver _visuals;
     private readonly Canvas _canvas;
     private readonly DispatcherTimer _timer;
     private readonly Dictionary<string, DesktopIconTile> _tiles = new(StringComparer.OrdinalIgnoreCase);
@@ -46,6 +47,7 @@ public sealed class DesktopIconOverlayWindow : Window, IDisposable
     public DesktopIconOverlayWindow(DesktopIconService service)
     {
         _service = service;
+        _visuals = new DesktopIconResolver(new IconService());
         Title = "Harbor Desktop";
         WindowStyle = WindowStyle.None;
         AllowsTransparency = true;
@@ -309,8 +311,8 @@ public sealed class DesktopIconOverlayWindow : Window, IDisposable
                 _canvas.Children.Add(tile);
             }
 
-            var style = DesktopIconAppearance.For(item.Id, item.Name);
-            tile.Configure(item.Id, item.Name, style, cellWidth, cellHeight);
+            var visual = _visuals.Resolve(item.Id, item.Name);
+            tile.Configure(item.Id, item.Name, visual, cellWidth, cellHeight);
             tile.SetSelected(_selectedIds.Contains(item.Id));
 
             var cell = _fromDevice.Transform(new Point(item.X, item.Y));
@@ -325,6 +327,14 @@ public sealed class DesktopIconOverlayWindow : Window, IDisposable
         }
 
         UpdateLayout();
+        if (_visuals.Failures.Count > 0)
+        {
+            Log.Warn($"Desktop icon fallback used for: {string.Join(", ", _visuals.Failures.Distinct(StringComparer.OrdinalIgnoreCase))}");
+        }
+        else
+        {
+            Log.Info($"Desktop icon layer prepared {snapshot.Items.Count} icons with no fallbacks.");
+        }
     }
 
     private void UpdateTransformOnly()

@@ -8,18 +8,20 @@ using Harbor.App.Services;
 namespace Harbor.App.Controls;
 
 /// <summary>
-/// One macOS-inspired desktop icon: a uniform rounded-square tile with a vertical gradient,
-/// top highlight, soft shadow and an original centered glyph, with a centered outlined label
-/// underneath. Drawn entirely as WPF vectors so it stays sharp at any DPI.
+/// One macOS-inspired desktop item. Apps show their real icon (the same resolved icon the Dock
+/// draws, on its squircle base and shadow); folders, documents, archives, pictures, This PC and
+/// the Recycle Bin use dedicated original vector artwork. The label sits underneath, centered,
+/// wrapped to at most two lines with a subtle shadow. Everything is vector or high-quality
+/// bitmap drawing, so it stays sharp at any DPI.
 /// </summary>
 internal sealed class DesktopIconTile : FrameworkElement
 {
-    private const double TileSize = 50;
-    private const double TileRadius = 12;
-    private const double TileTop = 3;
-    private const double LabelTopGap = 3;
-    private const double LabelFontSize = 10.8;
-    private const double LabelLineHeight = 12.2;
+    private const double IconBoxSize = 58;
+    private const double IconTop = 0.5;
+    private const double DesignSize = 64;
+    private const double LabelTop = 55.5;
+    private const double LabelFontSize = 10.4;
+    private const double LabelLineHeight = 12.0;
 
     private static readonly Typeface LabelTypeface = new(
         new FontFamily("Segoe UI Variable Text, Segoe UI, Arial"),
@@ -27,33 +29,114 @@ internal sealed class DesktopIconTile : FrameworkElement
         FontWeights.SemiBold,
         FontStretches.Normal);
 
-    private static readonly Brush LabelBrush = Frozen(Color.FromArgb(0xFF, 0xFA, 0xFC, 0xFF));
-    private static readonly Brush LabelOutlineBrush = Frozen(Color.FromArgb(0xE6, 0x0B, 0x12, 0x1C));
-    private static readonly Pen LabelOutlinePen = FrozenPen(LabelOutlineBrush, 2.2);
-    private static readonly Pen LabelShadowPen = FrozenPen(Frozen(Color.FromArgb(0x66, 0, 0, 0)), 3.0);
-    private static readonly Brush GlyphBrush = Frozen(Color.FromArgb(0xFF, 0xFA, 0xFC, 0xFF));
-    private static readonly Brush GlyphShadowBrush = Frozen(Color.FromArgb(0x38, 0, 0, 0));
-    private static readonly Pen GlyphPen = FrozenPen(GlyphBrush, 1.9);
-    private static readonly Pen GlyphShadowPen = FrozenPen(GlyphShadowBrush, 2.2);
-    private static readonly Pen FilledGlyphPen = FrozenPen(GlyphBrush, 1.0);
-    private static readonly Pen BorderPen = FrozenPen(Frozen(Color.FromArgb(0x8C, 255, 255, 255)), 1.05);
-    private static readonly Pen HoverBorderPen = FrozenPen(Frozen(Color.FromArgb(0xDD, 255, 255, 255)), 1.5);
-    private static readonly Brush SelectionFill = Frozen(Color.FromArgb(0x3A, 0x3B, 0x82, 0xF6));
-    private static readonly Pen SelectionPen = FrozenPen(Frozen(Color.FromArgb(0xC8, 0x8A, 0xBB, 0xFF)), 1.2);
-    private static readonly Brush[] ShadowBrushes =
-    [
-        Frozen(Color.FromArgb(0x10, 0, 0, 0)),
-        Frozen(Color.FromArgb(0x16, 0, 0, 0)),
-        Frozen(Color.FromArgb(0x1E, 0, 0, 0)),
-    ];
+    private static readonly Brush LabelBrush = Frozen(Color.FromArgb(0xFF, 0xF8, 0xFA, 0xFF));
+    private static readonly Brush LabelShadowBrush = Frozen(Color.FromArgb(0xC0, 0x05, 0x0A, 0x12));
+    private static readonly Pen LabelShadowPen = FrozenPen(Frozen(Color.FromArgb(0x58, 0x05, 0x0A, 0x12)), 1.6);
 
-    private static readonly Dictionary<DesktopGlyph, GlyphShape> Glyphs = BuildGlyphs();
+    private static readonly Brush SelectionFill = Frozen(Color.FromArgb(0x34, 0x3B, 0x82, 0xF6));
+    private static readonly Pen SelectionPen = FrozenPen(Frozen(Color.FromArgb(0xC0, 0x9C, 0xC8, 0xFF)), 1.15);
+
+    private static readonly Brush ShadowSoft = Frozen(Color.FromArgb(0x30, 0, 0, 0));
+    private static readonly Brush ShadowFaint = Frozen(Color.FromArgb(0x16, 0, 0, 0));
+    private static readonly Brush ShadowTight = Frozen(Color.FromArgb(0x38, 0, 0, 0));
+
+    private static readonly Brush FolderBackBrush = Gradient(
+        (0, Color.FromRgb(0x62, 0xBE, 0xFF)),
+        (1, Color.FromRgb(0x20, 0x70, 0xEA)));
+    private static readonly Brush FolderFrontBrush = Gradient(
+        (0, Color.FromRgb(0x7F, 0xD7, 0xFF)),
+        (0.48, Color.FromRgb(0x3F, 0x9E, 0xFF)),
+        (1, Color.FromRgb(0x19, 0x59, 0xDE)));
+    private static readonly Brush FolderGloss = Gradient(
+        (0, Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+        (1, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)));
+    private static readonly Pen FolderEdgePen = FrozenPen(Frozen(Color.FromArgb(0x38, 0x0B, 0x3F, 0xA8)), 0.8);
+    private static readonly Pen FolderFrontEdgePen = FrozenPen(Frozen(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)), 0.7);
+
+    private static readonly Brush PageBrush = Gradient(
+        (0, Color.FromRgb(0xFF, 0xFF, 0xFF)),
+        (1, Color.FromRgb(0xE7, 0xEC, 0xF5)));
+    private static readonly Brush PageFoldBrush = Gradient(
+        (0, Color.FromRgb(0xC9, 0xD3, 0xE3)),
+        (1, Color.FromRgb(0xEF, 0xF3, 0xF9)));
+    private static readonly Brush PageLineBrush = Frozen(Color.FromArgb(0x80, 0x8C, 0x99, 0xAF));
+    private static readonly Pen PageEdgePen = FrozenPen(Frozen(Color.FromArgb(0x90, 0xA6, 0xB2, 0xC6)), 0.75);
+    private static readonly Pen PageFoldPen = FrozenPen(Frozen(Color.FromArgb(0x80, 0x7C, 0x8A, 0xA2)), 0.7);
+
+    private static readonly Brush ArchiveBodyBrush = Gradient(
+        (0, Color.FromRgb(0x8B, 0x9D, 0xB9)),
+        (1, Color.FromRgb(0x4A, 0x5B, 0x75)));
+    private static readonly Brush ArchiveLidBrush = Gradient(
+        (0, Color.FromRgb(0xA9, 0xBA, 0xD3)),
+        (1, Color.FromRgb(0x60, 0x72, 0x8D)));
+    private static readonly Brush ArchiveZipperBrush = Gradient(
+        (0, Color.FromRgb(0xEE, 0xF2, 0xF8)),
+        (1, Color.FromRgb(0xBF, 0xCA, 0xDA)));
+    private static readonly Pen ArchiveEdgePen = FrozenPen(Frozen(Color.FromArgb(0x70, 0x22, 0x2E, 0x42)), 0.8);
+    private static readonly Pen ArchiveTeethPen = FrozenPen(Frozen(Color.FromArgb(0xD0, 0x55, 0x65, 0x7D)), 1.1);
+    private static readonly Pen ArchivePullPen = FrozenPen(Frozen(Color.FromArgb(0xC0, 0x6B, 0x7B, 0x93)), 0.75);
+
+    private static readonly Brush ComputerFrameBrush = Gradient(
+        (0, Color.FromRgb(0xF6, 0xF8, 0xFC)),
+        (1, Color.FromRgb(0xB6, 0xC1, 0xD4)));
+    private static readonly Brush ComputerBaseBrush = Gradient(
+        (0, Color.FromRgb(0xDD, 0xE4, 0xEF)),
+        (1, Color.FromRgb(0x93, 0xA1, 0xB8)));
+    private static readonly Brush ComputerScreenBrush = new LinearGradientBrush
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(1, 1),
+        GradientStops =
+        {
+            new GradientStop(Color.FromRgb(0x4A, 0xB8, 0xFF), 0),
+            new GradientStop(Color.FromRgb(0x1E, 0x63, 0xE8), 0.5),
+            new GradientStop(Color.FromRgb(0x16, 0x2F, 0x8C), 1),
+        },
+    };
+    private static readonly Brush ComputerScreenGloss = Gradient(
+        (0, Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF)),
+        (1, Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF)));
+    private static readonly Pen ComputerFramePen = FrozenPen(Frozen(Color.FromArgb(0x70, 0x70, 0x80, 0x98)), 0.8);
+
+    private static readonly Brush FallbackBrush = Gradient(
+        (0, Color.FromRgb(0xC5, 0xCC, 0xD8)),
+        (1, Color.FromRgb(0x86, 0x91, 0xA4)));
+    private static readonly Pen FallbackEdgePen = FrozenPen(Frozen(Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF)), 0.9);
+    private static readonly Pen FallbackGlyphPen = FrozenPen(Frozen(Color.FromArgb(0xD8, 0xFF, 0xFF, 0xFF)), 1.7);
+    private static readonly Brush FallbackGlyphFill = Frozen(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+
+    private static readonly Dictionary<string, Brush> PillBrushes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["PDF"] = Frozen(Color.FromRgb(0xE2, 0x46, 0x4B)),
+        ["TXT"] = Frozen(Color.FromRgb(0x3B, 0x82, 0xF6)),
+        ["MD"] = Frozen(Color.FromRgb(0x64, 0x74, 0x8B)),
+        ["RTF"] = Frozen(Color.FromRgb(0x3B, 0x82, 0xF6)),
+        ["DOC"] = Frozen(Color.FromRgb(0x25, 0x63, 0xEB)),
+        ["DOCX"] = Frozen(Color.FromRgb(0x25, 0x63, 0xEB)),
+        ["XLS"] = Frozen(Color.FromRgb(0x16, 0xA3, 0x4A)),
+        ["XLSX"] = Frozen(Color.FromRgb(0x16, 0xA3, 0x4A)),
+        ["CSV"] = Frozen(Color.FromRgb(0x16, 0xA3, 0x4A)),
+        ["PPT"] = Frozen(Color.FromRgb(0xEA, 0x58, 0x0C)),
+        ["PPTX"] = Frozen(Color.FromRgb(0xEA, 0x58, 0x0C)),
+        ["JSON"] = Frozen(Color.FromRgb(0xD9, 0x77, 0x06)),
+        ["HTML"] = Frozen(Color.FromRgb(0xEA, 0x58, 0x0C)),
+        ["XML"] = Frozen(Color.FromRgb(0x0E, 0x9F, 0x9F)),
+        ["SQL"] = Frozen(Color.FromRgb(0x0D, 0x94, 0x88)),
+    };
+
+    private static readonly Geometry FolderBack = ParsePath(
+        "M5.5 17.4 C5.5 14.8 7.6 12.7 10.2 12.7 H22.3 C24 12.7 25.6 13.5 26.6 14.9 L28.4 17.4 C29.3 18.7 30.8 19.5 32.4 19.5 H53.6 C56.2 19.5 58.3 21.6 58.3 24.2 V49.4 C58.3 52.2 56 54.5 53.2 54.5 H10.6 C7.8 54.5 5.5 52.2 5.5 49.4 Z");
+    private static readonly Geometry FolderFront = ParsePath(
+        "M3.8 28.4 C3.8 25.6 6.1 23.3 8.9 23.3 H55.1 C57.9 23.3 60.2 25.6 60.2 28.4 L58.5 49.4 C58.2 52.3 55.8 54.5 52.9 54.5 H11.1 C8.2 54.5 5.8 52.3 5.5 49.4 Z");
+    private static readonly Geometry DocumentPage = ParsePath(
+        "M15 8.5 C15 7.1 16.1 6 17.5 6 H38.5 L49 16.5 V53.5 C49 54.9 47.9 56 46.5 56 H17.5 C16.1 56 15 54.9 15 53.5 Z");
+    private static readonly Geometry DocumentFold = ParsePath(
+        "M38.5 6 L49 16.5 H41.2 C39.5 16.5 38.5 15.5 38.5 13.8 Z");
+    private static readonly Geometry ComputerStand = ParsePath("M26.5 43 H37.5 L39.5 51 H24.5 Z");
 
     private readonly ScaleTransform _hoverScale = new(1, 1);
-    private DesktopIconStyle _style;
-    private Brush? _background;
+    private DesktopIconVisual _visual = new(DesktopIconKind.Fallback);
     private bool _selected;
-    private bool _hovered;
 
     public string ItemId { get; private set; } = "";
     public string ItemName { get; private set; } = "";
@@ -68,22 +151,19 @@ internal sealed class DesktopIconTile : FrameworkElement
         Focusable = false;
         SnapsToDevicePixels = true;
         UseLayoutRounding = true;
-        RenderTransformOrigin = new Point(0.5, 0.36);
+        RenderTransformOrigin = new Point(0.5, 0.34);
         RenderTransform = _hoverScale;
+        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
     }
 
-    public void Configure(string id, string name, DesktopIconStyle style, double cellWidth, double cellHeight)
+    public void Configure(string id, string name, DesktopIconVisual visual, double cellWidth, double cellHeight)
     {
         var changed = !string.Equals(ItemId, id, StringComparison.Ordinal)
                       || !string.Equals(ItemName, name, StringComparison.Ordinal)
-                      || _style != style;
+                      || _visual != visual;
         ItemId = id;
         ItemName = name;
-        if (_style != style)
-        {
-            _style = style;
-            _background = CreateTileBrush(style);
-        }
+        _visual = visual;
 
         if (double.IsNaN(Width) || Math.Abs(Width - cellWidth) > 0.01)
         {
@@ -128,106 +208,304 @@ internal sealed class DesktopIconTile : FrameworkElement
 
         if (_selected)
         {
-            var highlight = new Rect(3, 1.5, Math.Max(0, width - 6), Math.Max(0, height - 3));
+            var highlight = new Rect(2.5, 1, Math.Max(0, width - 5), Math.Max(0, height - 2.5));
             dc.DrawRoundedRectangle(SelectionFill, SelectionPen, highlight, 10, 10);
         }
 
-        var tileSize = Math.Min(TileSize, Math.Min(width - 16, height - 28));
-        if (tileSize <= 10)
+        var boxSize = Math.Min(IconBoxSize, Math.Max(24, Math.Min(width - 8, height - 26)));
+        var box = new Rect((width - boxSize) / 2.0, IconTop, boxSize, boxSize);
+
+        switch (_visual.Kind)
+        {
+            case DesktopIconKind.App:
+                DrawBitmapIcon(dc, _visual.Bitmap, box, withBaseShadow: true);
+                break;
+            case DesktopIconKind.RecycleBin:
+                DrawBitmapIcon(dc, _visual.Bitmap, box, withBaseShadow: false);
+                break;
+            case DesktopIconKind.Folder:
+                DrawFolder(dc, box);
+                break;
+            case DesktopIconKind.Image:
+                DrawImageThumbnail(dc, _visual.Bitmap, box);
+                break;
+            case DesktopIconKind.Document:
+                DrawDocumentPage(dc, box, _visual.Label);
+                break;
+            case DesktopIconKind.Archive:
+                DrawArchive(dc, box);
+                break;
+            case DesktopIconKind.ThisPC:
+                DrawComputer(dc, box);
+                break;
+            default:
+                DrawFallback(dc, box);
+                break;
+        }
+
+        DrawLabel(dc, width, height);
+    }
+
+    private static void DrawBitmapIcon(DrawingContext dc, ImageSource? source, Rect box, bool withBaseShadow)
+    {
+        if (source is null)
         {
             return;
         }
 
-        var tileRect = new Rect((width - tileSize) / 2.0, TileTop, tileSize, tileSize);
-        var radius = TileRadius * (tileSize / TileSize);
-
-        // Soft layered drop shadow.
-        for (var i = ShadowBrushes.Length; i >= 1; i--)
+        var sourceWidth = source.Width;
+        var sourceHeight = source.Height;
+        if (sourceWidth <= 0 || sourceHeight <= 0)
         {
-            var grow = i * 1.25;
-            dc.DrawRoundedRectangle(
-                ShadowBrushes[i - 1],
-                null,
-                new Rect(
-                    tileRect.X - grow,
-                    tileRect.Y - grow + 2.1,
-                    tileRect.Width + (grow * 2),
-                    tileRect.Height + (grow * 2)),
-                radius + grow,
-                radius + grow);
+            return;
         }
 
-        var geometry = new RectangleGeometry(tileRect, radius, radius);
-        dc.DrawGeometry(_background ?? Brushes.SteelBlue, null, geometry);
-
-        // Top highlight inside the rounded tile.
-        dc.PushClip(geometry);
-        var gloss = new LinearGradientBrush
+        // Real app icons and WhiteSur renders share a 256px canvas whose squircle fills ~85% of
+        // the frame. Cast a soft macOS-style shadow behind that squircle without touching or
+        // cropping the artwork itself.
+        if (withBaseShadow)
         {
-            StartPoint = new Point(0, 0),
-            EndPoint = new Point(0, 1),
-            GradientStops =
-            {
-                new GradientStop(Color.FromArgb(0x66, 255, 255, 255), 0),
-                new GradientStop(Color.FromArgb(0x18, 255, 255, 255), 0.48),
-                new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1),
-            },
-        };
-        gloss.Freeze();
-        dc.DrawRectangle(gloss, null, new Rect(tileRect.X, tileRect.Y, tileRect.Width, tileRect.Height * 0.55));
-        dc.Pop();
+            var inset = box.Width * 0.078;
+            var baseRect = new Rect(
+                box.X + inset,
+                box.Y + inset,
+                Math.Max(0, box.Width - (inset * 2)),
+                Math.Max(0, box.Height - (inset * 2)));
+            var radius = baseRect.Width * 0.235;
+            dc.PushTransform(new TranslateTransform(0, 1.8));
+            dc.DrawRoundedRectangle(ShadowSoft, null, baseRect, radius, radius);
+            dc.Pop();
+            dc.PushTransform(new TranslateTransform(0, 3.0));
+            dc.DrawRoundedRectangle(ShadowFaint, null, baseRect, radius, radius);
+            dc.Pop();
+        }
 
-        dc.DrawRoundedRectangle(null, _hovered ? HoverBorderPen : BorderPen, tileRect, radius, radius);
-
-        DrawGlyph(dc, tileRect, _style.Glyph);
-        DrawLabel(dc, width, height, tileRect);
+        // Square 256px assets stay square (never stretched or cropped); anything else is fitted
+        // uniformly inside the icon box.
+        var scale = Math.Min(box.Width / sourceWidth, box.Height / sourceHeight);
+        var targetWidth = sourceWidth * scale;
+        var targetHeight = sourceHeight * scale;
+        var rect = new Rect(
+            box.X + ((box.Width - targetWidth) / 2.0),
+            box.Y + ((box.Height - targetHeight) / 2.0),
+            targetWidth,
+            targetHeight);
+        dc.DrawImage(source, rect);
     }
 
-    private void DrawGlyph(DrawingContext dc, Rect tileRect, DesktopGlyph glyph)
+    private static void DrawFolder(DrawingContext dc, Rect box)
     {
-        if (!Glyphs.TryGetValue(glyph, out var shape))
-        {
-            shape = Glyphs[DesktopGlyph.App];
-        }
+        PushDesignBox(dc, box);
 
-        var glyphSize = tileRect.Width * 0.52;
-        var scale = glyphSize / 24.0;
-        var offsetX = tileRect.X + ((tileRect.Width - glyphSize) / 2.0);
-        var offsetY = tileRect.Y + ((tileRect.Height - glyphSize) / 2.0);
-
-        dc.PushTransform(new TranslateTransform(offsetX, offsetY));
-        dc.PushTransform(new ScaleTransform(scale, scale));
-
-        dc.PushTransform(new TranslateTransform(0, 0.9));
-        DrawShape(dc, shape, useShadow: true);
+        // Layered drop shadow under the folder silhouette.
+        dc.PushTransform(new TranslateTransform(0, 2.3));
+        dc.DrawGeometry(ShadowSoft, null, FolderFront);
+        dc.DrawGeometry(ShadowSoft, null, FolderBack);
+        dc.Pop();
+        dc.PushTransform(new TranslateTransform(0, 3.9));
+        dc.DrawGeometry(ShadowFaint, null, FolderFront);
+        dc.DrawGeometry(ShadowFaint, null, FolderBack);
         dc.Pop();
 
-        DrawShape(dc, shape, useShadow: false);
+        // Back panel with the raised tab, then the brighter front flap.
+        dc.DrawGeometry(FolderBackBrush, FolderEdgePen, FolderBack);
+        dc.DrawGeometry(FolderFrontBrush, null, FolderFront);
+        dc.PushClip(FolderFront);
+        dc.DrawRectangle(FolderGloss, null, new Rect(0, 22, DesignSize, 24));
+        dc.Pop();
+        dc.DrawGeometry(null, FolderFrontEdgePen, FolderFront);
+
         dc.Pop();
         dc.Pop();
     }
 
-    private static void DrawShape(DrawingContext dc, GlyphShape shape, bool useShadow)
+    private static void DrawImageThumbnail(DrawingContext dc, ImageSource? source, Rect box)
     {
-        if (shape.Filled)
+        if (source is null)
         {
-            var brush = useShadow ? GlyphShadowBrush : GlyphBrush;
-            dc.DrawGeometry(brush, useShadow ? null : FilledGlyphPen, shape.Geometry);
+            DrawFallback(dc, box);
+            return;
         }
-        else
+
+        var pixelWidth = source.Width;
+        var pixelHeight = source.Height;
+        if (pixelWidth <= 0 || pixelHeight <= 0)
         {
-            dc.DrawGeometry(null, useShadow ? GlyphShadowPen : GlyphPen, shape.Geometry);
+            DrawFallback(dc, box);
+            return;
         }
+
+        const double maxWidth = 52;
+        const double maxHeight = 50;
+        var innerWidth = Math.Min(maxWidth, box.Width - 4);
+        var innerHeight = Math.Min(maxHeight, box.Height - 4);
+        var scale = Math.Min(innerWidth / pixelWidth, innerHeight / pixelHeight);
+        var imageWidth = pixelWidth * scale;
+        var imageHeight = pixelHeight * scale;
+
+        const double border = 1.6;
+        var outerWidth = imageWidth + (border * 2);
+        var outerHeight = imageHeight + (border * 2);
+        var outer = new Rect(
+            box.X + ((box.Width - outerWidth) / 2.0),
+            box.Y + ((box.Height - outerHeight) / 2.0),
+            outerWidth,
+            outerHeight);
+
+        dc.PushTransform(new TranslateTransform(0, 1.8));
+        dc.DrawRoundedRectangle(ShadowSoft, null, outer, 3.2, 3.2);
+        dc.Pop();
+        dc.PushTransform(new TranslateTransform(0, 2.8));
+        dc.DrawRoundedRectangle(ShadowFaint, null, outer, 3.2, 3.2);
+        dc.Pop();
+
+        // Thin white photo border around the undistorted picture.
+        dc.DrawRoundedRectangle(Brushes.White, null, outer, 3.0, 3.0);
+        var inner = new Rect(outer.X + border, outer.Y + border, imageWidth, imageHeight);
+        var clip = new RectangleGeometry(inner, 1.4, 1.4);
+        dc.PushClip(clip);
+        dc.DrawImage(source, inner);
+        dc.Pop();
     }
 
-    private void DrawLabel(DrawingContext dc, double width, double height, Rect tileRect)
+    private static void DrawDocumentPage(DrawingContext dc, Rect box, string typeLabel)
+    {
+        PushDesignBox(dc, box);
+
+        dc.PushTransform(new TranslateTransform(0, 2.2));
+        dc.DrawGeometry(ShadowSoft, null, DocumentPage);
+        dc.Pop();
+        dc.PushTransform(new TranslateTransform(0, 3.6));
+        dc.DrawGeometry(ShadowFaint, null, DocumentPage);
+        dc.Pop();
+
+        dc.DrawGeometry(PageBrush, PageEdgePen, DocumentPage);
+        dc.DrawGeometry(PageFoldBrush, PageFoldPen, DocumentFold);
+
+        // A few faint text lines and the coloured file-type pill.
+        dc.DrawRoundedRectangle(PageLineBrush, null, new Rect(20, 22.5, 17, 1.7), 0.85, 0.85);
+        dc.DrawRoundedRectangle(PageLineBrush, null, new Rect(20, 27.0, 21, 1.7), 0.85, 0.85);
+
+        var pill = PillBrush(typeLabel);
+        dc.DrawRoundedRectangle(pill, null, new Rect(18.5, 35.0, 27, 12.4), 3.2, 3.2);
+
+        if (!string.IsNullOrWhiteSpace(typeLabel))
+        {
+            var text = new FormattedText(
+                typeLabel,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                LabelTypeface,
+                9.0,
+                Brushes.White,
+                1.0);
+            var geometry = text.BuildGeometry(new Point(0, 0));
+            var bounds = geometry.Bounds;
+            var originX = 32.0 - (bounds.Width / 2.0) - bounds.X;
+            var originY = 41.2 - (bounds.Height / 2.0) - bounds.Y;
+            dc.PushTransform(new TranslateTransform(originX, originY));
+            dc.DrawGeometry(Brushes.White, null, geometry);
+            dc.Pop();
+        }
+
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static void DrawArchive(DrawingContext dc, Rect box)
+    {
+        PushDesignBox(dc, box);
+
+        // Soft shadow under the archive box.
+        dc.PushTransform(new TranslateTransform(0, 2.4));
+        dc.DrawRoundedRectangle(ShadowSoft, null, new Rect(13.5, 18, 37, 36.5), 4.2, 4.2);
+        dc.DrawRoundedRectangle(ShadowSoft, null, new Rect(11.5, 11.5, 41, 11.5), 3.2, 3.2);
+        dc.Pop();
+        dc.PushTransform(new TranslateTransform(0, 3.8));
+        dc.DrawRoundedRectangle(ShadowFaint, null, new Rect(13.5, 18, 37, 36.5), 4.2, 4.2);
+        dc.DrawRoundedRectangle(ShadowFaint, null, new Rect(11.5, 11.5, 41, 11.5), 3.2, 3.2);
+        dc.Pop();
+
+        // Box body, vertical zipper strip, teeth and pull tab, then the overhanging lid.
+        dc.DrawRoundedRectangle(ArchiveBodyBrush, ArchiveEdgePen, new Rect(14, 18.5, 36, 36), 4, 4);
+        dc.DrawRoundedRectangle(ArchiveZipperBrush, ArchiveEdgePen, new Rect(29, 21, 6, 31), 1.2, 1.2);
+        for (var y = 24.0; y <= 48.0; y += 3.0)
+        {
+            dc.DrawLine(ArchiveTeethPen, new Point(30.0, y), new Point(34.0, y));
+        }
+
+        dc.DrawRoundedRectangle(ArchiveLidBrush, ArchiveEdgePen, new Rect(11.5, 11.5, 41, 11.5), 3.2, 3.2);
+        var pull = new Rect(27.5, 17.0, 9, 13.5);
+        dc.DrawRoundedRectangle(Brushes.White, ArchivePullPen, pull, 2.2, 2.2);
+        dc.DrawEllipse(ArchiveEdgePen.Brush, null, new Point(32, 22.2), 1.5, 1.5);
+
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static void DrawComputer(DrawingContext dc, Rect box)
+    {
+        PushDesignBox(dc, box);
+
+        // Ground shadow, stand and base, then the monitor and glossy blue screen.
+        dc.DrawEllipse(ShadowFaint, null, new Point(32, 55.5), 22, 3.1);
+        dc.DrawEllipse(ShadowSoft, null, new Point(32, 54.8), 18, 2.2);
+
+        dc.DrawGeometry(ComputerBaseBrush, ArchiveEdgePen, ComputerStand);
+        dc.DrawRoundedRectangle(ComputerBaseBrush, ArchiveEdgePen, new Rect(16.5, 50.2, 31, 5.2), 2.5, 2.5);
+        dc.DrawRoundedRectangle(ComputerFrameBrush, ComputerFramePen, new Rect(5, 7.5, 54, 36.5), 5.6, 5.6);
+
+        var screen = new Rect(8.5, 11, 47, 28.5);
+        dc.DrawRoundedRectangle(ComputerScreenBrush, null, screen, 3.4, 3.4);
+        var screenClip = new RectangleGeometry(screen, 3.4, 3.4);
+        dc.PushClip(screenClip);
+        dc.DrawRectangle(ComputerScreenGloss, null, new Rect(8.5, 11, 47, 15));
+        dc.Pop();
+
+        // A tiny white highlight looks like a reflection on the glass, not a logo.
+        dc.PushOpacity(0.55);
+        dc.PushClip(screenClip);
+        dc.DrawEllipse(Brushes.White, null, new Point(19, 17), 10, 4.2);
+        dc.Pop();
+        dc.Pop();
+
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static void DrawFallback(DrawingContext dc, Rect box)
+    {
+        PushDesignBox(dc, box);
+
+        var tile = new Rect(8, 8, 48, 48);
+        dc.PushTransform(new TranslateTransform(0, 2.4));
+        dc.DrawRoundedRectangle(ShadowSoft, null, tile, 12, 12);
+        dc.Pop();
+        dc.PushTransform(new TranslateTransform(0, 3.8));
+        dc.DrawRoundedRectangle(ShadowFaint, null, tile, 12, 12);
+        dc.Pop();
+
+        dc.DrawRoundedRectangle(FallbackBrush, FallbackEdgePen, tile, 12, 12);
+
+        // Neutral generic app-window mark (only used when a real icon could not be loaded).
+        var inner = new Rect(20, 20, 24, 24);
+        dc.DrawRoundedRectangle(FallbackGlyphFill, FallbackGlyphPen, inner, 4.5, 4.5);
+        dc.DrawLine(FallbackGlyphPen, new Point(21, 27), new Point(43, 27));
+        dc.DrawEllipse(FallbackGlyphPen.Brush, null, new Point(25.2, 24), 1.1, 1.1);
+        dc.DrawEllipse(FallbackGlyphPen.Brush, null, new Point(28.8, 24), 1.1, 1.1);
+
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private void DrawLabel(DrawingContext dc, double width, double height)
     {
         if (string.IsNullOrWhiteSpace(ItemName))
         {
             return;
         }
 
-        var labelTop = tileRect.Bottom + LabelTopGap;
+        var labelTop = Math.Min(LabelTop, Math.Max(30, height - (LabelLineHeight * 2) - 1));
         var labelHeight = Math.Max(0, height - labelTop - 1);
         if (labelHeight <= 0)
         {
@@ -256,12 +534,10 @@ internal sealed class DesktopIconTile : FrameworkElement
 
         dc.PushClip(new RectangleGeometry(new Rect(0, labelTop, width, labelHeight)));
 
-        // Dark halo/shadow keeps the centered system-font label readable on bright or busy wallpapers.
-        dc.PushTransform(new TranslateTransform(0, 1.0));
-        dc.DrawGeometry(LabelOutlineBrush, LabelShadowPen, textGeometry);
+        // Subtle soft shadow so labels stay readable on any wallpaper without a heavy outline.
+        dc.PushTransform(new TranslateTransform(0, 1.1));
+        dc.DrawGeometry(LabelShadowBrush, LabelShadowPen, textGeometry);
         dc.Pop();
-
-        dc.DrawGeometry(LabelOutlineBrush, LabelOutlinePen, textGeometry);
         dc.DrawGeometry(LabelBrush, null, textGeometry);
         dc.Pop();
     }
@@ -269,7 +545,6 @@ internal sealed class DesktopIconTile : FrameworkElement
     protected override void OnMouseEnter(MouseEventArgs e)
     {
         base.OnMouseEnter(e);
-        _hovered = true;
         AnimateScale(1.055);
         InvalidateVisual();
     }
@@ -277,7 +552,6 @@ internal sealed class DesktopIconTile : FrameworkElement
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
-        _hovered = false;
         AnimateScale(1.0);
         InvalidateVisual();
     }
@@ -311,18 +585,28 @@ internal sealed class DesktopIconTile : FrameworkElement
         _hoverScale.BeginAnimation(ScaleTransform.ScaleYProperty, animation);
     }
 
-    private static Brush CreateTileBrush(DesktopIconStyle style)
+    private static void PushDesignBox(DrawingContext dc, Rect box)
+    {
+        dc.PushTransform(new TranslateTransform(box.X, box.Y));
+        var scale = box.Width / DesignSize;
+        dc.PushTransform(new ScaleTransform(scale, scale));
+    }
+
+    private static Brush PillBrush(string label)
+        => PillBrushes.TryGetValue(label, out var brush) ? brush : Frozen(Color.FromRgb(0x64, 0x74, 0x8B));
+
+    private static Brush Gradient(params (double Offset, Color Color)[] stops)
     {
         var brush = new LinearGradientBrush
         {
-            StartPoint = new Point(0.15, 0),
-            EndPoint = new Point(0.85, 1),
-            GradientStops =
-            {
-                new GradientStop(style.Top, 0),
-                new GradientStop(style.Bottom, 1),
-            },
+            StartPoint = new Point(0, 0),
+            EndPoint = new Point(0, 1),
         };
+        foreach (var (offset, color) in stops)
+        {
+            brush.GradientStops.Add(new GradientStop(color, offset));
+        }
+
         brush.Freeze();
         return brush;
     }
@@ -346,43 +630,10 @@ internal sealed class DesktopIconTile : FrameworkElement
         return pen;
     }
 
-    private static Dictionary<DesktopGlyph, GlyphShape> BuildGlyphs()
-    {
-        GlyphShape Stroke(string data) => new(Parse(data), Filled: false);
-        GlyphShape Fill(string data) => new(Parse(data), Filled: true);
-
-        return new Dictionary<DesktopGlyph, GlyphShape>
-        {
-            [DesktopGlyph.App] = Stroke("M5 4.5 H19 A1.5 1.5 0 0 1 20.5 6 V18 A1.5 1.5 0 0 1 19 19.5 H5 A1.5 1.5 0 0 1 3.5 18 V6 A1.5 1.5 0 0 1 5 4.5 Z M8 8.5 H10.5 V11 H8 Z M13.5 8.5 H16 V11 H13.5 Z M8 13 H10.5 V15.5 H8 Z M13.5 13 H16 V15.5 H13.5 Z"),
-            [DesktopGlyph.Code] = Stroke("M8.5 6.5 L3.5 12 L8.5 17.5 M15.5 6.5 L20.5 12 L15.5 17.5 M13.6 4.8 L10.4 19.2"),
-            [DesktopGlyph.Compass] = Stroke("M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M15.6 8.4 L13.6 13.6 L8.4 15.6 L10.4 10.4 Z"),
-            [DesktopGlyph.Globe] = Stroke("M12 3 A9 9 0 1 0 12 21 A9 9 0 1 0 12 3 Z M3 12 H21 M12 3 C8.5 7 8.5 17 12 21 C15.5 17 15.5 7 12 3"),
-            [DesktopGlyph.Shield] = Stroke("M12 3 L19 5.8 V11.5 C19 16 16.2 19.2 12 21 C7.8 19.2 5 16 5 11.5 V5.8 Z"),
-            [DesktopGlyph.Terminal] = Stroke("M5 5.5 H19 A1.8 1.8 0 0 1 20.8 7.3 V16.7 A1.8 1.8 0 0 1 19 18.5 H5 A1.8 1.8 0 0 1 3.2 16.7 V7.3 A1.8 1.8 0 0 1 5 5.5 Z M7 9.5 L10 12 L7 14.5 M12.5 14.8 H17"),
-            [DesktopGlyph.Play] = Fill("M8.5 5.5 L19 12 L8.5 18.5 Z"),
-            [DesktopGlyph.Archive] = Stroke("M4 5 H20 V9 H4 Z M5.8 9 V19 H18.2 V9 M9.5 13 H14.5"),
-            [DesktopGlyph.Branch] = Stroke("M7 8 V16 M17 11 V12 C17 14.8 14.8 16 11.5 16 H8 M5 6 A2 2 0 1 0 9 6 A2 2 0 1 0 5 6 Z M5 18 A2 2 0 1 0 9 18 A2 2 0 1 0 5 18 Z M15 9 A2 2 0 1 0 19 9 A2 2 0 1 0 15 9 Z"),
-            [DesktopGlyph.Refresh] = Stroke("M19.5 9 A8 8 0 1 0 20 14.5 M19.5 4.5 V9 H15"),
-            [DesktopGlyph.Speaker] = Stroke("M4 9.5 H8 L13 5.5 V18.5 L8 14.5 H4 Z M15.8 9.2 A4 4 0 0 1 15.8 14.8 M18.4 6.8 A7.2 7.2 0 0 1 18.4 17.2"),
-            [DesktopGlyph.Phone] = Stroke("M8 3 H16 A1.5 1.5 0 0 1 17.5 4.5 V19.5 A1.5 1.5 0 0 1 16 21 H8 A1.5 1.5 0 0 1 6.5 19.5 V4.5 A1.5 1.5 0 0 1 8 3 Z M10.5 18 H13.5"),
-            [DesktopGlyph.Sparkle] = Stroke("M12 3 L14 9.5 L20.5 12 L14 14.5 L12 21 L10 14.5 L3.5 12 L10 9.5 Z M18.5 4.5 V8 M16.75 6.25 H20.25"),
-            [DesktopGlyph.Folder] = Stroke("M3.5 7 A2 2 0 0 1 5.5 5 H9.5 L11.5 7.5 H18.5 A2 2 0 0 1 20.5 9.5 V17 A2 2 0 0 1 18.5 19 H5.5 A2 2 0 0 1 3.5 17 Z"),
-            [DesktopGlyph.Image] = Stroke("M4 4.5 H20 A1.6 1.6 0 0 1 21.6 6.1 V17.9 A1.6 1.6 0 0 1 20 19.5 H4 A1.6 1.6 0 0 1 2.4 17.9 V6.1 A1.6 1.6 0 0 1 4 4.5 Z M5.8 16 L9.8 11.2 L13 14.4 L15.2 12.2 L18.6 16 M15.8 8.8 A1.25 1.25 0 1 0 18.3 8.8 A1.25 1.25 0 1 0 15.8 8.8 Z"),
-            [DesktopGlyph.Document] = Stroke("M6 3 H14 L19 8 V21 H6 Z M14 3 V8 H19 M8.8 12 H16.2 M8.8 15.5 H16.2"),
-            [DesktopGlyph.Text] = Stroke("M5 6 H19 M12 6 V19 M8.5 19 H15.5"),
-            [DesktopGlyph.Database] = Stroke("M5 6 C5 4.2 8.1 3 12 3 C15.9 3 19 4.2 19 6 V18 C19 19.8 15.9 21 12 21 C8.1 21 5 19.8 5 18 Z M5 6 C5 7.8 8.1 9 12 9 C15.9 9 19 7.8 19 6 M5 12 C5 13.8 8.1 15 12 15 C15.9 15 19 13.8 19 12"),
-            [DesktopGlyph.Computer] = Stroke("M4.5 4 H19.5 A1.6 1.6 0 0 1 21.1 5.6 V15.2 A1.6 1.6 0 0 1 19.5 16.8 H4.5 A1.6 1.6 0 0 1 2.9 15.2 V5.6 A1.6 1.6 0 0 1 4.5 4 Z M9 21 H15 M12 16.8 V21"),
-            [DesktopGlyph.Trash] = Stroke("M5 7 H19 M9.2 7 V5.2 A1.2 1.2 0 0 1 10.4 4 H13.6 A1.2 1.2 0 0 1 14.8 5.2 V7 M6.5 7 L7.5 20 H16.5 L17.5 7 M10 11 V16 M14 11 V16"),
-            [DesktopGlyph.Gear] = Stroke("M12 8.6 A3.4 3.4 0 1 0 12 15.4 A3.4 3.4 0 1 0 12 8.6 Z M12 2.8 V5 M12 19 V21.2 M2.8 12 H5 M19 12 H21.2 M5.5 5.5 L7 7 M17 17 L18.5 18.5 M18.5 5.5 L17 7 M7 17 L5.5 18.5"),
-        };
-    }
-
-    private static Geometry Parse(string data)
+    private static Geometry ParsePath(string data)
     {
         var geometry = Geometry.Parse(data);
         geometry.Freeze();
         return geometry;
     }
-
-    private readonly record struct GlyphShape(Geometry Geometry, bool Filled);
 }
