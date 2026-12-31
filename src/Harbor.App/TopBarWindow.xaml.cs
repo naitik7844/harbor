@@ -520,12 +520,13 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         }
 
         var dpi = VisualTreeHelper.GetDpi(this);
-        var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1;
         var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1;
         var workArea = SystemParameters.WorkArea;
         var heightPx = TopBar.BandPixels(BarHeight, scaleY);
+        // Only the top edge belongs to the menu bar: the Dock's side AppBars legitimately move
+        // the work area's left/right edges inward, so checking those would cause needless
+        // AppBar re-registrations (and fight the Dock for the work area) every watchdog tick.
         var reserved = _band.Bottom - _band.Top == heightPx
-            && Math.Abs(workArea.Left * scaleX - _band.Left) <= 1.5
             && Math.Abs(workArea.Top * scaleY - _band.Bottom) <= 1.5;
         if (!reserved)
         {
@@ -628,11 +629,11 @@ public partial class TopBarWindow : Window, IDisposable, IPanelActions
         var workArea = SystemParameters.WorkArea;
         var requestedTop = Math.Max(monitor.Top, VisibleTopTaskbarBottom(monitor));
 
-        // Our own SETPOS changes the work area; when the work area already starts at the band we
-        // reserved (and nothing else asked for a re-negotiation) there is nothing to re-query.
+        // Our own SETPOS changes the work area; when the work area already starts below the band
+        // we reserved (and nothing else asked for a re-negotiation) there is nothing to re-query.
+        // Side AppBars (the left/right Dock) can narrow the work area horizontally, which is fine.
         var workAreaMatches = _bandValid
             && _band.Bottom - _band.Top == heightPx
-            && Math.Abs(workArea.Left * scaleX - _band.Left) <= 1.5
             && Math.Abs(workArea.Top * scaleY - _band.Bottom) <= 1.5;
 
         if (force || !workAreaMatches || !_bandValid || _band.Top < requestedTop)

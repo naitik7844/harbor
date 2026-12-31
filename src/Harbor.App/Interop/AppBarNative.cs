@@ -16,9 +16,13 @@ internal static class AppBarNative
     public const uint ABM_SETPOS = 0x00000003;
     public const uint ABM_SETSTATE = 0x0000000A;
 
+    public const uint ABE_LEFT = 0;
     public const uint ABE_TOP = 1;
+    public const uint ABE_RIGHT = 2;
+    public const uint ABE_BOTTOM = 3;
 
     public const uint ABN_POSCHANGED = 0x00000001;
+    public const uint ABN_FULLSCREENAPP = 0x00000002;
 
     public const uint ABS_AUTOHIDE = 0x00000001;
     public const uint ABS_ALWAYSONTOP = 0x00000002;
@@ -95,27 +99,55 @@ internal sealed class AppBarRegistration
     /// down; the returned rectangle is the band that was actually reserved.
     /// </summary>
     public RECT ReserveTopBand(int left, int top, int right, int heightPx)
+        => ReserveBand(AppBarNative.ABE_TOP, new RECT { Left = left, Top = top, Right = right, Bottom = top + heightPx }, heightPx);
+
+    /// <summary>
+    /// Reserves <paramref name="thicknessPx"/> pixels along one monitor edge. The proposed
+    /// rectangle is the desired strip before the shell negotiates it against the taskbar and
+    /// other AppBars; the returned rectangle is the band that was actually granted.
+    /// </summary>
+    public RECT ReserveBand(uint edge, RECT proposed, int thicknessPx)
     {
+        if (thicknessPx <= 0)
+        {
+            Remove();
+            return proposed;
+        }
+
         if (!Register())
         {
-            // The shell refused the registration: still report the desired strip so the bar
-            // stays at the top edge, just without a reserved work area.
-            Band = new RECT { Left = left, Top = top, Right = right, Bottom = top + heightPx };
+            // The shell refused the registration: still report the desired strip so the owner
+            // stays at the screen edge, just without a reserved work area.
+            Band = proposed;
             return Band;
         }
 
         var data = NewData();
-        data.uEdge = AppBarNative.ABE_TOP;
-        data.rc = new RECT { Left = left, Top = top, Right = right, Bottom = top + heightPx };
+        data.uEdge = edge;
+        data.rc = proposed;
 
         // QUERYPOS negotiates the position against the taskbar and other AppBars; SETPOS commits
-        // it and is what moves the work area. The shell may adjust Left/Right/Top, never the height.
+        // it and is what moves the work area. The shell may move the inner edge, never the size.
         AppBarNative.Send(AppBarNative.ABM_QUERYPOS, ref data);
-        data.rc.Bottom = data.rc.Top + heightPx;
-        if (data.rc.Right <= data.rc.Left)
+        switch (edge)
         {
-            data.rc.Left = left;
-            data.rc.Right = right;
+            case AppBarNative.ABE_TOP:
+                data.rc.Bottom = data.rc.Top + thicknessPx;
+                break;
+            case AppBarNative.ABE_BOTTOM:
+                data.rc.Top = data.rc.Bottom - thicknessPx;
+                break;
+            case AppBarNative.ABE_LEFT:
+                data.rc.Right = data.rc.Left + thicknessPx;
+                break;
+            case AppBarNative.ABE_RIGHT:
+                data.rc.Left = data.rc.Right - thicknessPx;
+                break;
+        }
+
+        if (data.rc.Right <= data.rc.Left || data.rc.Bottom <= data.rc.Top)
+        {
+            data.rc = proposed;
         }
 
         AppBarNative.Send(AppBarNative.ABM_SETPOS, ref data);

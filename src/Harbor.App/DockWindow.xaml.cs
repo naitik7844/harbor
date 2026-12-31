@@ -42,6 +42,7 @@ public partial class DockWindow : Window, IDisposable
     private const double SideTooltipRoom = 250;
     private const double DragRemoveDistance = 46;
     private const int AutoHideDelayMs = 450;
+    private const uint WmAppBarCallback = 0x8000 + 0x52;
 
     private readonly SettingsStore _settingsStore;
     private readonly AppCatalogService _catalog;
@@ -58,8 +59,16 @@ public partial class DockWindow : Window, IDisposable
     private readonly DispatcherTimer _tooltipTimer;
     private readonly DispatcherTimer _trashTimer;
     private readonly DispatcherTimer _autoHideTimer;
+    private readonly DispatcherTimer _bandWatchdog;
 
     private HwndSource? _source;
+    private AppBarRegistration? _appBar;
+    private RECT _appBarBand;
+    private uint _taskbarCreatedMessage;
+    private uint _appBarEdge = uint.MaxValue;
+    private int _appBarThickness;
+    private bool _appBarHasBand;
+    private bool _appBarStale;
     private MenuItem? _startWithWindowsItem;
     private double[] _currentScales = [];
     private double[] _targetScales = [];
@@ -214,7 +223,17 @@ public partial class DockWindow : Window, IDisposable
         };
         _autoHideTimer.Tick += (_, _) => OnAutoHideTick();
 
+        // Explorer forgets every AppBar when it restarts and another AppBar/taskbar move can
+        // change the negotiated band without a reliable callback; reconcile slowly like the top bar.
+        _bandWatchdog = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(1500),
+        };
+        _bandWatchdog.Tick += (_, _) => CheckDockBand();
+        _bandWatchdog.Start();
+
         SourceInitialized += OnSourceInitialized;
+        Closing += (_, _) => ReleaseAppBar(forgetRegistration: true);
         Closed += (_, _) => Dispose();
         _tracker.Changed += OnTrackerChanged;
         _theme.Changed += OnThemeChanged;
@@ -238,6 +257,8 @@ public partial class DockWindow : Window, IDisposable
         _tooltipTimer.Stop();
         _trashTimer.Stop();
         _autoHideTimer.Stop();
+        _bandWatchdog.Stop();
+        ReleaseAppBar(forgetRegistration: true);
         _previewShowTimer.Stop();
         _previewHideTimer.Stop();
         _previewWindow?.Close();
@@ -264,7 +285,37 @@ public partial class DockWindow : Window, IDisposable
 
         _source = HwndSource.FromHwnd(hwnd);
         _source?.AddHook(WndProc);
+        _taskbarCreatedMessage = NativeMethods.RegisterWindowMessage("TaskbarCreated");
         SyncBackdrop();
+        // Reserve the Dock's AppBar band now that the HWND and final DPI are available.
+        RefreshPlacement();
+    }
+
+    /// <summary>
+    /// Removes the Dock's AppBar reservation. Called before the native taskbar is restored on
+    /// exit and whenever auto-hide turns the Dock into an overlay, so the shell gives the work
+    /// area back immediately.
+    /// </summary>
+    public void ReleaseAppBar(bool forgetRegistration = false)
+    {
+        try
+        {
+            _appBar?.Remove();
+        }
+        catch (Exception)
+        {
+            // Teardown/Explorer-restart paths must never throw.
+        }
+
+        if (forgetRegistration)
+        {
+            _appBar = null;
+        }
+
+        _appBarHasBand = false;
+        _appBarStale = false;
+        _appBarEdge = uint.MaxValue;
+        _appBarThickness = 0;
     }
 
     private void OnThemeChanged()
@@ -300,7 +351,10 @@ public partial class DockWindow : Window, IDisposable
         Dispatcher.BeginInvoke(RefreshPlacement);
     }
 
-    /// <summary>Re-centres the Dock on the work area after a resolution, scale or taskbar change.</summary>
+    /// <summary>
+    /// Re-negotiates the Dock's AppBar band, re-centres the Dock and re-asserts its topmost
+    /// z-order after a resolution, scale, taskbar, AppBar or settings change.
+    /// </summary>
     public void RefreshPlacement()
     {
         if (_disposed)
@@ -315,6 +369,159 @@ public partial class DockWindow : Window, IDisposable
         }
 
         ApplyLayout(CurrentOrUnitScales());
+        EnsureTopmost();
+    }
+
+    private void OnTaskbarCreated()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Explorer restarted and forgot every AppBar: register again and re-reserve the band.
+        _appBar?.Reset();
+        _appBarHasBand = false;
+        _appBarStale = true;
+        RefreshPlacement();
+    }
+
+    private void OnAppBarPosChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        // Another AppBar or the taskbar moved: let the shell re-negotiate our strip.
+        _appBarStale = true;
+        RefreshPlacement();
+    }
+
+    /// <summary>Puts the Dock back at the top of the topmost band after another topmost window nudged it down.</summary>
+    private void EnsureTopmost()
+    {
+        if (_disposed || Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero)
+        {
+            return;
+        }
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    private uint AppBarEdgeFor(DockPlacement placement) => placement switch
+    {
+        DockPlacement.Left => AppBarNative.ABE_LEFT,
+        DockPlacement.Right => AppBarNative.ABE_RIGHT,
+        _ => AppBarNative.ABE_BOTTOM,
+    };
+
+    /// <summary>
+    /// Registers up to the requested screen edge and keeps the band that the shell actually
+    /// granted (which can be pushed inward by the taskbar or another AppBar). Returns null while
+    /// auto-hide is on, when the Dock intentionally floats over the full work area.
+    /// </summary>
+    private RECT? UpdateDockAppBar(DockPlacement placement, double pillThickness)
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero)
+        {
+            return null;
+        }
+
+        var dock = _settingsStore.Settings.Dock;
+        if (dock.AutoHide)
+        {
+            if (_appBarHasBand || _appBar is { IsRegistered: true })
+            {
+                ReleaseAppBar();
+            }
+
+            return null;
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scale = DockPlacementInfo.IsVertical(placement)
+            ? (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0)
+            : (dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0);
+        var thickness = DockReservation.ThicknessPixels(pillThickness, dock.BottomMargin, scale);
+        var edge = AppBarEdgeFor(placement);
+        if (_appBarHasBand && !_appBarStale && _appBarEdge == edge && _appBarThickness == thickness)
+        {
+            return _appBarBand;
+        }
+
+        _appBar ??= new AppBarRegistration(hwnd, WmAppBarCallback);
+        var monitor = NativeMethods.GetPrimaryMonitorBounds().ToPixelRect();
+        var proposed = DockReservation.Band(placement, monitor, thickness);
+        var proposedPixels = new RECT
+        {
+            Left = (int)Math.Round(proposed.Left),
+            Top = (int)Math.Round(proposed.Top),
+            Right = (int)Math.Round(proposed.Right),
+            Bottom = (int)Math.Round(proposed.Bottom),
+        };
+
+        _appBarBand = _appBar.ReserveBand(edge, proposedPixels, thickness);
+        _appBarEdge = edge;
+        _appBarThickness = thickness;
+        _appBarHasBand = true;
+        _appBarStale = false;
+        return _appBarBand;
+    }
+
+    private void CheckDockBand()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == nint.Zero || _settingsStore.Settings.Dock.AutoHide)
+        {
+            return;
+        }
+
+        if (!_appBarHasBand || _appBar is not { IsRegistered: true } || _appBarStale)
+        {
+            RefreshPlacement();
+            return;
+        }
+
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var scaleX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        var scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+        var workArea = SystemParameters.WorkArea;
+        var workPixels = new PixelRect(
+            workArea.Left * scaleX,
+            workArea.Top * scaleY,
+            workArea.Width * scaleX,
+            workArea.Height * scaleY);
+        var band = _appBarBand.ToPixelRect();
+        if (!DockReservation.ReservesWorkArea(DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position), band, workPixels))
+        {
+            _appBarStale = true;
+            RefreshPlacement();
+        }
     }
 
     private void ApplyTheme()
@@ -480,6 +687,26 @@ public partial class DockWindow : Window, IDisposable
     /// </summary>
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
+        if ((uint)msg == WmAppBarCallback)
+        {
+            var code = (uint)wParam;
+            if (code == AppBarNative.ABN_POSCHANGED)
+            {
+                Dispatcher.BeginInvoke(OnAppBarPosChanged);
+            }
+            else if (code == AppBarNative.ABN_FULLSCREENAPP)
+            {
+                Dispatcher.BeginInvoke(RefreshVisibility);
+            }
+
+            return nint.Zero;
+        }
+
+        if (_taskbarCreatedMessage != 0 && (uint)msg == _taskbarCreatedMessage)
+        {
+            Dispatcher.BeginInvoke(OnTaskbarCreated);
+        }
+
         if (msg != NativeMethods.WM_NCHITTEST || _disposed)
         {
             return nint.Zero;
@@ -495,6 +722,18 @@ public partial class DockWindow : Window, IDisposable
         }
 
         return nint.Zero;
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (_disposed)
+        {
+            return;
+        }
+
+        _appBarStale = true;
+        Dispatcher.BeginInvoke(RefreshPlacement);
     }
 
     private bool IsInteractivePoint(Point point)
@@ -610,17 +849,16 @@ public partial class DockWindow : Window, IDisposable
 
         var dpi = NativeMethods.GetDpiForWindow(hwnd);
         var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-        var margin = (int)Math.Ceiling(20 * scale);
+        var margin = (int)Math.Ceiling(12 * scale);
         if (_autoHidden)
         {
             return null;
         }
 
-        var placement = DockPlacementInfo.Parse(_settingsStore.Settings.Dock.Position);
-        if (DockPlacementInfo.IsVertical(placement) && _pillW > 0 && _pillH > 0)
+        if (_pillW > 0 && _pillH > 0)
         {
-            // For a side Dock reserve the pill and its magnification/side room, not the wide
-            // tooltip corridor, so desktop icons are not pushed far away from the edge.
+            // Reserve only the visible pill and a small breathing margin, not the whole layered
+            // window (which also contains transparent hover, tooltip and preview room).
             var left = (int)Math.Floor((_dockedLeft + _pillX) * scale) - margin;
             var top = (int)Math.Floor((_dockedTop + _pillY) * scale) - margin;
             var right = (int)Math.Ceiling((_dockedLeft + _pillX + _pillW) * scale) + margin;
@@ -2053,7 +2291,17 @@ public partial class DockWindow : Window, IDisposable
         var maxTotal = bases.Length > 0
             ? DockLayout.MaxScaledWidth(bases, spacing, dock.MaxScale, influence)
             : 0;
+
+        // Reserve the Dock's strip before anchoring it so the physical screen edge (or the edge
+        // of a visible taskbar) stays the reference, not the work area we are about to shrink.
+        var band = UpdateDockAppBar(placement, pillThickness);
         var workArea = SystemParameters.WorkArea;
+        var layoutDpi = VisualTreeHelper.GetDpi(this);
+        var layoutScaleX = layoutDpi.DpiScaleX > 0 ? layoutDpi.DpiScaleX : 1.0;
+        var layoutScaleY = layoutDpi.DpiScaleY > 0 ? layoutDpi.DpiScaleY : 1.0;
+        var bottomAnchor = band is { } bottomBand ? bottomBand.Bottom / layoutScaleY : workArea.Bottom;
+        var leftAnchor = band is { } leftBand ? leftBand.Left / layoutScaleX : workArea.Left;
+        var rightAnchor = band is { } rightBand ? rightBand.Right / layoutScaleX : workArea.Right;
 
         double windowWidth;
         double windowHeight;
@@ -2084,7 +2332,7 @@ public partial class DockWindow : Window, IDisposable
             pillTop = windowHeight - ShadowBottom - pillHeight;
             maxPillHeight = pillHeight;
             dockedLeft = workArea.Left + (workArea.Width - windowWidthBottom) / 2.0;
-            dockedTop = workArea.Bottom - windowHeight - dock.BottomMargin + ShadowBottom;
+            dockedTop = bottomAnchor - windowHeight - dock.BottomMargin + ShadowBottom;
             windowWidth = windowWidthBottom;
         }
         else
@@ -2105,8 +2353,8 @@ public partial class DockWindow : Window, IDisposable
                 : windowWidth - ShadowSide - pillThickness;
             pillTop = (windowHeight - pillHeight) / 2.0;
             dockedLeft = placement == DockPlacement.Left
-                ? workArea.Left - ShadowSide + dock.BottomMargin
-                : workArea.Right + ShadowSide - dock.BottomMargin - windowWidth;
+                ? leftAnchor - ShadowSide + dock.BottomMargin
+                : rightAnchor + ShadowSide - dock.BottomMargin - windowWidth;
             dockedTop = workArea.Top + (workArea.Height - windowHeight) / 2.0;
         }
 
@@ -2736,6 +2984,10 @@ public partial class DockWindow : Window, IDisposable
             _autoHideTimer.Stop();
             SetAutoHidden(false);
         }
+
+        // Turning auto-hide on removes the AppBar reservation (overlay mode); turning it off
+        // re-reserves the strip and forces maximized windows back above the Dock.
+        RefreshPlacement();
     }
 
     private void OnAutoHideTick()
@@ -2847,6 +3099,11 @@ public partial class DockWindow : Window, IDisposable
 
         UpdateWindowPosition();
         SyncBackdrop();
+        if (!hidden)
+        {
+            // A revealed Dock must win over any always-on-top window that claimed the edge.
+            EnsureTopmost();
+        }
     }
 
     private Point DeviceToDip(Point devicePoint)

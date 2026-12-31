@@ -85,12 +85,12 @@ public sealed class GeneralSettings
 
 public sealed class DockSettings
 {
-    public const int CurrentStyleVersion = 4;
+    public const int CurrentStyleVersion = 5;
 
     /// <summary>
-    /// Style preset version; 4 is the slim, wide macOS-style Dock with airy spacing and a
-    /// minimum pill length. Missing from older files, so it starts at 0 and Normalize stamps
-    /// the current version.
+    /// Style preset version; 4 was the slim, wide macOS-style Dock with a minimum pill length,
+    /// and 5 lets the pill hug its icons like upstream Harbor. Missing from older files, so it
+    /// starts at 0 and Normalize stamps the current version.
     /// </summary>
     public int StyleVersion { get; set; }
 
@@ -128,14 +128,15 @@ public sealed class DockSettings
     public bool BounceOnLaunch { get; set; } = true;
 
     /// <summary>
-    /// Minimum glass-pill width in DIPs. When the configured icons are narrower, their spacing
-    /// opens up gently (capped) so the Dock keeps a long, professional silhouette. 0 fits content.
+    /// Minimum glass-pill width in DIPs. 0 (the default since style version 5) fits the pill to
+    /// its icons like upstream Harbor; a positive value opens the spacing up gently (capped) so
+    /// the Dock keeps a longer silhouette.
     /// </summary>
-    public double MinWidth { get; set; } = 480;
+    public double MinWidth { get; set; }
 
     public void Normalize()
     {
-        if (StyleVersion < CurrentStyleVersion)
+        if (StyleVersion < 4)
         {
             // Files written by earlier releases carry the old presets explicitly; migrate only
             // when every value still matches an old preset, so custom sizes are kept.
@@ -154,6 +155,22 @@ public sealed class DockSettings
                 CornerRadius = 12;
                 BottomMargin = 2;
                 MinWidth = 480;
+            }
+
+            StyleVersion = 4;
+        }
+
+        if (StyleVersion < CurrentStyleVersion)
+        {
+            // Version 4 shipped with a 480 DIP minimum that stretched sparse Docks into a lot of
+            // empty glass. Drop it only when the file still matches that preset, so a width the
+            // user picked themselves is preserved.
+            var isV4Preset = IconSize == 32 && MaxScale == 1.55 && Spacing == 10 && Padding == 12
+                && CornerRadius == 12 && BottomMargin == 2 && InfluenceRadiusMultiplier == 2.2
+                && HideOnFullscreen && MinWidth == 480;
+            if (isV4Preset)
+            {
+                MinWidth = 0;
             }
 
             StyleVersion = CurrentStyleVersion;

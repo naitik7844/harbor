@@ -124,7 +124,7 @@ public class SettingsTests
         Assert.Equal(12, migrated.Dock.Padding);
         Assert.Equal(12, migrated.Dock.CornerRadius);
         Assert.Equal(2, migrated.Dock.BottomMargin);
-        Assert.Equal(480, migrated.Dock.MinWidth);
+        Assert.Equal(0, migrated.Dock.MinWidth);
         Assert.Equal(DockSettings.CurrentStyleVersion, migrated.Dock.StyleVersion);
 
         const string v2Defaults = """
@@ -137,7 +137,7 @@ public class SettingsTests
         Assert.Equal(12, migratedV2.Dock.Padding);
         Assert.Equal(12, migratedV2.Dock.CornerRadius);
         Assert.Equal(2, migratedV2.Dock.BottomMargin);
-        Assert.Equal(480, migratedV2.Dock.MinWidth);
+        Assert.Equal(0, migratedV2.Dock.MinWidth);
         Assert.Equal(DockSettings.CurrentStyleVersion, migratedV2.Dock.StyleVersion);
 
         const string v3Defaults = """
@@ -150,7 +150,7 @@ public class SettingsTests
         Assert.Equal(12, migratedV3.Dock.Padding);
         Assert.Equal(12, migratedV3.Dock.CornerRadius);
         Assert.Equal(2, migratedV3.Dock.BottomMargin);
-        Assert.Equal(480, migratedV3.Dock.MinWidth);
+        Assert.Equal(0, migratedV3.Dock.MinWidth);
         Assert.Equal(DockSettings.CurrentStyleVersion, migratedV3.Dock.StyleVersion);
 
         const string custom = """
@@ -160,7 +160,30 @@ public class SettingsTests
         var kept = SettingsJson.Deserialize(custom);
         Assert.Equal(52, kept.Dock.IconSize);
         Assert.Equal(12, kept.Dock.Spacing);
-        Assert.Equal(480, kept.Dock.MinWidth);
+        Assert.Equal(0, kept.Dock.MinWidth);
+        Assert.Equal(DockSettings.CurrentStyleVersion, kept.Dock.StyleVersion);
+    }
+
+    [Fact]
+    public void Version_4_default_minimum_width_migrates_to_content_fit_but_custom_width_is_kept()
+    {
+        const string v4Defaults = """
+            {"dock":{"styleVersion":4,"iconSize":32,"maxScale":1.55,"spacing":10,"padding":12,"cornerRadius":12,"bottomMargin":2,"influenceRadiusMultiplier":2.2,"hideOnFullscreen":true,"minWidth":480}}
+            """;
+
+        var migrated = SettingsJson.Deserialize(v4Defaults);
+
+        Assert.Equal(32, migrated.Dock.IconSize);
+        Assert.Equal(0, migrated.Dock.MinWidth);
+        Assert.Equal(DockSettings.CurrentStyleVersion, migrated.Dock.StyleVersion);
+
+        const string v4CustomWidth = """
+            {"dock":{"styleVersion":4,"iconSize":32,"maxScale":1.55,"spacing":10,"padding":12,"cornerRadius":12,"bottomMargin":2,"influenceRadiusMultiplier":2.2,"hideOnFullscreen":true,"minWidth":600}}
+            """;
+
+        var kept = SettingsJson.Deserialize(v4CustomWidth);
+
+        Assert.Equal(600, kept.Dock.MinWidth);
         Assert.Equal(DockSettings.CurrentStyleVersion, kept.Dock.StyleVersion);
     }
 

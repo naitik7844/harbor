@@ -733,6 +733,9 @@ public partial class App : Application
     {
         try
         {
+            // Give the Dock's AppBar strip back first so the restored taskbar negotiates against
+            // the full work area instead of stacking on top of a stale reservation.
+            _dock?.ReleaseAppBar();
             _taskbar?.Restore();
         }
         catch (Exception)
